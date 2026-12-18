@@ -10,6 +10,10 @@
 #include "vsp_serial.h"
 #include "vsp_public.h"
 
+#ifndef MAXULONG
+#define MAXULONG 0xFFFFFFFFUL
+#endif
+
 #define VSP_RING_SIZE       (256u * 1024u)
 #define VSP_PRIO_SIZE       64
 #define VSP_MAX_PORTNAME    32

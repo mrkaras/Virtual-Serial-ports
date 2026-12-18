@@ -14,6 +14,12 @@ jobs:
 
       - uses: microsoft/setup-msbuild@v2
 
+      - name: Show WDK InfVerif wiring (diagnostic)
+        shell: pwsh
+        run: |
+          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\build' -Filter WindowsDriver.common.targets -Recurse |
+            ForEach-Object { $_.FullName; Select-String -Path $_.FullName -Pattern 'InfVerif' | ForEach-Object { "  $($_.LineNumber): $($_.Line.Trim())" } }
+
       - name: Build driver (x64)
         run: msbuild driver\vsport\vsport.vcxproj /p:Configuration=Release /p:Platform=x64 /m /v:minimal
 
