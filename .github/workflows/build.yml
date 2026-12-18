@@ -14,6 +14,14 @@ jobs:
 
       - uses: microsoft/setup-msbuild@v2
 
+      - name: Show WDK InfVerif target (diagnostic)
+        shell: pwsh
+        run: |
+          $t = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\build' -Filter WindowsDriver.common.targets -Recurse | Select-Object -First 1
+          $l = Get-Content $t.FullName
+          570..600 + 640..672 | ForEach-Object { "{0}: {1}" -f ($_ + 1), $l[$_] }
+          Select-String -Path $t.FullName -Pattern 'StampInf' | Select-Object -First 20 | ForEach-Object { "  $($_.LineNumber): $($_.Line.Trim())" }
+
       - name: Build driver (x64)
         run: msbuild driver\vsport\vsport.vcxproj /p:Configuration=Release /p:Platform=x64 /m /v:minimal
 
