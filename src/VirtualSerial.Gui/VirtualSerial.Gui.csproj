@@ -4,7 +4,14 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <RootNamespace>VirtualSerial.Gui</RootNamespace>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <!-- asInvoker: the GUI never needs elevation; all privileged work is done by the service. -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+    <None Include="Assets\app-256.png" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\VirtualSerial.Core\VirtualSerial.Core.csproj" />
   </ItemGroup>

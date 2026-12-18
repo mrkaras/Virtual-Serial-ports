@@ -45,6 +45,7 @@ public sealed class MonitorViewModel : ObservableObject
     private static readonly Brush ErrorBrush = Freeze(Colors.Firebrick);
 
     private readonly string? _deviceId;
+    private readonly Dispatcher _dispatcher;
     private readonly ConcurrentQueue<MonitorEventDto> _incoming = new();
     private readonly DispatcherTimer _timer;
     private readonly CancellationTokenSource _cts = new();
@@ -69,6 +70,8 @@ public sealed class MonitorViewModel : ObservableObject
         PauseCommand = new RelayCommand(() => Paused = !Paused);
         ClearCommand = new RelayCommand(Clear);
         SaveCommand = new RelayCommand(Save, () => Rows.Count > 0);
+        _dispatcher = dispatcher;
+        Terminal = new TerminalViewModel(deviceId, SourceBrush, SendAsync);
 
         _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Background, (_, _) => Drain(), dispatcher);
         _timer.Start();
@@ -90,10 +93,19 @@ public sealed class MonitorViewModel : ObservableObject
     public bool Paused
     {
         get => _paused;
-        set { if (Set(ref _paused, value)) OnPropertyChanged(nameof(PauseText)); }
+        set
+        {
+            if (!Set(ref _paused, value)) return;
+            OnPropertyChanged(nameof(PauseText));
+            OnPropertyChanged(nameof(PauseGlyph));
+        }
     }
 
-    public string PauseText => Paused ? "▶ Resume" : "❚❚ Pause";
+    public string PauseText => Paused ? "Resume" : "Pause";
+    public string PauseGlyph => Paused ? Icons.Play : Icons.Pause;
+
+    /// <summary>Terminal view of the same traffic, with a send bar.</summary>
+    public TerminalViewModel Terminal { get; }
     public bool AutoScroll { get => _autoScroll; set => Set(ref _autoScroll, value); }
 
     public MonitorViewMode ViewMode
@@ -130,21 +142,26 @@ public sealed class MonitorViewModel : ObservableObject
             {
                 try
                 {
-                    var c = await ControlClient.ConnectAsync(timeoutMs: 1500, ct: _cts.Token);
+                    var c = await ControlClient.ConnectAsync(App.PipeName, timeoutMs: 1500, ct: _cts.Token);
                     c.MonitorEvent += e => _incoming.Enqueue(e);
-                    c.Disconnected += () => OnDisconnected(c);
+                    c.Disconnected += () => _dispatcher.BeginInvoke(() => OnDisconnected(c));
+                    c.DeviceChanged += d => _dispatcher.BeginInvoke(() => Terminal.UpdateDevice(d));
+                    c.DeviceRemoved += id => _dispatcher.BeginInvoke(() => Terminal.RemoveDevice(id));
                     await c.SubscribeAsync(new SubscribeParams
                     {
                         Monitor = true,
+                        Devices = true,  // keeps the terminal's endpoint list up to date
                         DeviceIds = _deviceId is null ? null : [_deviceId],
                     });
                     _client = c;
                     Status = "Monitoring";
+                    try { Terminal.SetDevices(await c.ListDevicesAsync(), connected: true); }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { Terminal.SetConnected(true); }
                 }
                 catch (OperationCanceledException) when (_cts.IsCancellationRequested) { return; }
                 catch (Exception ex)
                 {
-                    Status = "Not connected: " + ex.Message;
+                    Status = MainViewModel.ConnectionMessage(ex);
                 }
             }
             try { await Task.Delay(3000, _cts.Token); } catch { return; }
@@ -156,16 +173,24 @@ public sealed class MonitorViewModel : ObservableObject
         if (!ReferenceEquals(_client, c)) return;
         _client = null;
         Status = "Connection to the service lost — reconnecting…";
+        Terminal.SetConnected(false);
         _ = c.DisposeAsync().AsTask();
     }
+
+    private Task SendAsync(string deviceId, string? endpoint, byte[] data) =>
+        _client is { } c
+            ? c.SendDataAsync(deviceId, endpoint, data)
+            : throw new InvalidOperationException("Not connected to the VirtualSerial service.");
 
     private void Drain()
     {
         if (_incoming.IsEmpty) return;
         int added = 0;
         var batch = new List<MonitorRow>();
+        var all = new List<MonitorEventDto>();
         while (_incoming.TryDequeue(out var e))
         {
+            all.Add(e);
             if (e.Kind == MonitorKind.Data && e.Data is { } d)
             {
                 var key = $"{e.Source} → {e.Target}";
@@ -189,6 +214,7 @@ public sealed class MonitorViewModel : ObservableObject
         Counters = string.Join("    ", _directionBytes.Select(kv => $"{kv.Key}: {Format.Bytes(kv.Value)}"))
                    + (_dropped > 0 ? $"    (skipped while paused: {_dropped})" : "");
         if (added > 0 && AutoScroll) RowsAppended?.Invoke();
+        Terminal.Append(all);
     }
 
     private MonitorRow MakeRow(MonitorEventDto e)

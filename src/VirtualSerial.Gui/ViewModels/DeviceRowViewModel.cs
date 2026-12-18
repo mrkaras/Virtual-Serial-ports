@@ -20,6 +20,8 @@ public sealed class DeviceRowViewModel : ObservableObject
     public string Id => _info.Config.Id;
     public string Name => _info.Config.Name;
     public string TypeName => _typeName;
+    public string TypeId => _info.Config.Type;
+    public string TypeGlyph => Icons.ForDeviceType(_info.Config.Type);
     public string Summary => _info.Summary;
     public string State => _info.State;
     public string? Error => _info.Error;

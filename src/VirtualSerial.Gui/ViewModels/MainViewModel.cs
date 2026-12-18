@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Threading;
@@ -13,8 +14,19 @@ namespace VirtualSerial.Gui.ViewModels;
 
 public sealed class MainViewModel : ObservableObject
 {
-    private const string NotRunningMessage =
-        @"Service not running — start it with: VirtualSerial.Service.exe --console, or install it: scripts\install.ps1";
+    internal const string NotRunningMessage =
+        "The VirtualSerial service is not running. Start the service (services.msc → VirtualSerial, or scripts\\install.ps1 to install it). " +
+        "Retrying every few seconds…";
+
+    internal const string AccessDeniedMessage =
+        "You don't have access to the VirtualSerial service. Ask an administrator to add you (or a group you are in) to " +
+        "VirtualSerial:ControlAccess in the service's appsettings.json. Retrying every few seconds…";
+
+    /// <summary>User-facing text for a failed connection attempt (no elevation is ever needed for the app itself).</summary>
+    internal static string ConnectionMessage(Exception ex) =>
+        ex is UnauthorizedAccessException ? AccessDeniedMessage : NotRunningMessage;
+
+    private const int PortRefreshTicks = 5; // ports are listed every 5th refresh (10 s)
 
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _refreshTimer;
@@ -23,8 +35,13 @@ public sealed class MainViewModel : ObservableObject
     private DeviceRowViewModel? _selected;
     private string _status = "Connecting…";
     private string _hostStatus = "";
+    private string _connectionProblem = "";
+    private string _stalePorts = "";
     private bool _connected;
     private bool _busy;
+    private bool _serviceCanCreatePorts = true;
+    private bool _driverInstalled = true;
+    private int _tick;
 
     public MainViewModel(Dispatcher dispatcher)
     {
@@ -38,6 +55,7 @@ public sealed class MainViewModel : ObservableObject
         MonitorAllCommand = new RelayCommand(() => OpenMonitor(null), () => Connected);
         ImportCommand = new RelayCommand(() => _ = ImportAsync(), () => Connected);
         ExportCommand = new RelayCommand(() => _ = ExportAsync(), () => Connected);
+        CleanupPortsCommand = new RelayCommand(() => _ = CleanupPortsAsync(), () => Connected && !Busy);
 
         _refreshTimer = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (_, _) => _ = RefreshAsync(), dispatcher);
         _ = ConnectLoopAsync();
@@ -54,8 +72,54 @@ public sealed class MainViewModel : ObservableObject
 
     public string Status { get => _status; private set => Set(ref _status, value); }
     public string HostStatus { get => _hostStatus; private set => Set(ref _hostStatus, value); }
-    public bool Connected { get => _connected; private set => Set(ref _connected, value); }
+    public bool Connected
+    {
+        get => _connected;
+        private set { if (Set(ref _connected, value)) OnBannersChanged(); }
+    }
     public bool Busy { get => _busy; private set => Set(ref _busy, value); }
+
+    /// <summary>Why the app is not connected (shown as a banner), empty while connected.</summary>
+    public string ConnectionProblem
+    {
+        get => _connectionProblem;
+        private set { if (Set(ref _connectionProblem, value)) OnBannersChanged(); }
+    }
+    public bool ShowConnectionProblem => !Connected && ConnectionProblem.Length > 0;
+
+    /// <summary>Comma separated left-over virtual ports (no device owns them), empty if none.</summary>
+    public string StalePorts
+    {
+        get => _stalePorts;
+        private set { if (Set(ref _stalePorts, value)) OnBannersChanged(); }
+    }
+    public bool HasStalePorts => Connected && StalePorts.Length > 0;
+
+    /// <summary>False when the service runs without the rights to create virtual ports, or the driver is missing.</summary>
+    public bool ServiceCanCreatePorts
+    {
+        get => _serviceCanCreatePorts;
+        private set { if (Set(ref _serviceCanCreatePorts, value)) OnBannersChanged(); }
+    }
+    public bool DriverInstalled
+    {
+        get => _driverInstalled;
+        private set { if (Set(ref _driverInstalled, value)) OnBannersChanged(); }
+    }
+    public bool ShowServiceWarning => Connected && (!ServiceCanCreatePorts || !DriverInstalled);
+    public string ServiceWarning =>
+        !ServiceCanCreatePorts
+            ? "The VirtualSerial service is not running elevated, so virtual ports are unavailable. Devices using existing ports or the network still work. " +
+              "Run the service as an installed Windows service (LocalSystem) — the app itself never needs administrator rights."
+            : "The virtual port driver is not installed, so virtual ports are unavailable. An administrator can install it with scripts\\install-driver.ps1.";
+
+    private void OnBannersChanged()
+    {
+        OnPropertyChanged(nameof(ShowConnectionProblem));
+        OnPropertyChanged(nameof(HasStalePorts));
+        OnPropertyChanged(nameof(ShowServiceWarning));
+        OnPropertyChanged(nameof(ServiceWarning));
+    }
 
     public RelayCommand AddCommand { get; }
     public RelayCommand EditCommand { get; }
@@ -66,6 +130,7 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand MonitorAllCommand { get; }
     public RelayCommand ImportCommand { get; }
     public RelayCommand ExportCommand { get; }
+    public RelayCommand CleanupPortsCommand { get; }
 
     public ControlClient? Client => _client;
 
@@ -79,17 +144,14 @@ public sealed class MainViewModel : ObservableObject
             {
                 try
                 {
-                    var client = await ControlClient.ConnectAsync(timeoutMs: 1500, ct: _cts.Token);
+                    var client = await ControlClient.ConnectAsync(App.PipeName, timeoutMs: 1500, ct: _cts.Token);
                     await OnConnectedAsync(client);
                 }
                 catch (OperationCanceledException) when (_cts.IsCancellationRequested) { return; }
-                catch (UnauthorizedAccessException ex)
+                catch (Exception ex)
                 {
-                    Status = ex.Message;
-                }
-                catch (Exception)
-                {
-                    Status = NotRunningMessage;
+                    ConnectionProblem = ConnectionMessage(ex);
+                    Status = ex is UnauthorizedAccessException ? "Access to the service denied" : "Service not running";
                 }
             }
             try { await Task.Delay(3000, _cts.Token); } catch { return; }
@@ -109,14 +171,22 @@ public sealed class MainViewModel : ObservableObject
 
         _client = client;
         Connected = true;
+        ConnectionProblem = "";
         Status = "Connected to the VirtualSerial service";
-        HostStatus = $"v{info.Version}   Admin: {(info.IsAdministrator ? "yes" : "NO")}   Driver: {(info.DriverStaged ? "installed" : "NOT installed")}   Config: {info.ConfigPath}";
+        ServiceCanCreatePorts = info.IsAdministrator;
+        DriverInstalled = info.DriverStaged;
+        HostStatus = $"Service v{info.Version}: " +
+                     (info.IsAdministrator && info.DriverStaged ? "running, can create virtual ports"
+                      : info.IsAdministrator ? "running, virtual port driver not installed"
+                      : "running without elevation, virtual ports unavailable") +
+                     $"   ·   Config: {info.ConfigPath}";
 
         var selectedId = Selected?.Id;
         Devices.Clear();
         foreach (var d in devices) ApplyDevice(d);
         Selected = Devices.FirstOrDefault(d => d.Id == selectedId) ?? Devices.FirstOrDefault();
         _refreshTimer.Start();
+        _ = RefreshPortsAsync();
         CommandManagerInvalidate();
     }
 
@@ -126,7 +196,8 @@ public sealed class MainViewModel : ObservableObject
         _client = null;
         Connected = false;
         _refreshTimer.Stop();
-        Status = NotRunningMessage;
+        Status = "Connection to the service lost — reconnecting…";
+        ConnectionProblem = NotRunningMessage;
         HostStatus = "";
         _ = client.DisposeAsync().AsTask();
         CommandManagerInvalidate();
@@ -145,6 +216,17 @@ public sealed class MainViewModel : ObservableObject
             foreach (var row in Devices.Where(r => devices.All(d => d.Config.Id != r.Id)).ToList()) Devices.Remove(row);
         }
         catch { /* disconnect handling does the rest */ }
+        if (++_tick % PortRefreshTicks == 0) await RefreshPortsAsync();
+    }
+
+    /// <summary>Updates the left-over port notice.</summary>
+    private async Task<List<PortInfo>> RefreshPortsAsync()
+    {
+        var c = _client;
+        if (c is null) return new();
+        var ports = await SafePortsAsync(c);
+        StalePorts = string.Join(", ", ports.Where(p => p.Kind == "stale").Select(p => p.Name));
+        return ports;
     }
 
     private string TypeName(string id) =>
@@ -190,14 +272,16 @@ public sealed class MainViewModel : ObservableObject
     {
         var c = _client;
         if (c is null) return;
-        var ports = await SafePortsAsync(c);
-        var dlg = new DeviceEditorWindow(Types, ports, existing: null, save: async cfg =>
+        var ports = await RefreshPortsAsync();
+        var dlg = new DeviceEditorWindow(Types, ports, Devices.Select(d => d.Info).ToList(), existing: null, save: async cfg =>
         {
             var info = await c.CreateDeviceAsync(cfg, cfg.Enabled);
             ApplyDevice(info);
+            Selected = Devices.FirstOrDefault(d => d.Id == info.Config.Id) ?? Selected;
         })
         { Owner = Application.Current.MainWindow };
         dlg.ShowDialog();
+        _ = RefreshPortsAsync();
     }
 
     private async Task EditAsync()
@@ -205,14 +289,15 @@ public sealed class MainViewModel : ObservableObject
         var c = _client;
         var row = Selected;
         if (c is null || row is null) return;
-        var ports = await SafePortsAsync(c);
-        var dlg = new DeviceEditorWindow(Types, ports, existing: row.Info.Config, save: async cfg =>
+        var ports = await RefreshPortsAsync();
+        var dlg = new DeviceEditorWindow(Types, ports, Devices.Select(d => d.Info).ToList(), existing: row.Info.Config, save: async cfg =>
         {
             var info = await c.UpdateDeviceAsync(cfg);
             ApplyDevice(info);
         })
         { Owner = Application.Current.MainWindow };
         dlg.ShowDialog();
+        _ = RefreshPortsAsync();
     }
 
     private static async Task<List<PortInfo>> SafePortsAsync(ControlClient c)
@@ -236,6 +321,54 @@ public sealed class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             ShowError(ex);
+        }
+        _ = RefreshPortsAsync();
+    }
+
+    private async Task CleanupPortsAsync()
+    {
+        var c = _client;
+        if (c is null) return;
+        Busy = true;
+        CommandManagerInvalidate();
+        try
+        {
+            var results = await c.CleanupPortsAsync();
+            await RefreshPortsAsync();
+            if (results.Count == 0)
+            {
+                Status = "No left-over virtual ports found";
+                MessageBox.Show("There are no left-over virtual ports to remove.", "Clean up ports",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            var text = new StringBuilder();
+            void Section(string result, string heading)
+            {
+                var items = results.Where(r => r.Result.Equals(result, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (items.Count == 0) return;
+                text.AppendLine(heading);
+                foreach (var r in items)
+                    text.AppendLine("   " + r.PortName + (string.IsNullOrWhiteSpace(r.Detail) ? "" : " — " + r.Detail));
+                text.AppendLine();
+            }
+            Section("removed", "Removed:");
+            Section("inUse", "Still open in an application (close that application; the port will then be removed automatically):");
+            Section("failed", "Could not be removed:");
+            var others = results.Where(r => r.Result is not ("removed" or "inUse" or "failed")).ToList();
+            foreach (var r in others) text.AppendLine($"{r.PortName}: {r.Result} {r.Detail}");
+
+            int removed = results.Count(r => r.Result == "removed");
+            Status = $"Clean up: {removed} of {results.Count} left-over port(s) removed";
+            bool problems = results.Any(r => r.Result != "removed");
+            MessageBox.Show(text.ToString().TrimEnd(), "Clean up ports", MessageBoxButton.OK,
+                problems ? MessageBoxImage.Warning : MessageBoxImage.Information);
+        }
+        catch (Exception ex) { ShowError(ex); }
+        finally
+        {
+            Busy = false;
+            CommandManagerInvalidate();
         }
     }
 
@@ -277,6 +410,7 @@ public sealed class MainViewModel : ObservableObject
                           ?? new();
             await c.ImportConfigAsync(configs, replace == MessageBoxResult.Yes);
             await RefreshAsync();
+            _ = RefreshPortsAsync();
             Status = $"Imported {configs.Count} device(s)";
         }
         catch (Exception ex) { ShowError(ex); }

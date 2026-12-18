@@ -3,11 +3,59 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              StartupUri="MainWindow.xaml">
     <Application.Resources>
-        <Style TargetType="Button" x:Key="ToolButton">
-            <Setter Property="Padding" Value="10,4" />
-            <Setter Property="Margin" Value="2" />
-            <Setter Property="MinWidth" Value="64" />
-        </Style>
+        <!-- Windows 11 icon font, falling back to the Windows 10 one. -->
+        <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+        <SolidColorBrush x:Key="AccentBrush" Color="#1976D2" />
+
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+        <!-- Button showing an icon glyph (Tag) next to its text (Content). Leave Tag empty for text only. -->
+        <DataTemplate x:Key="GlyphContent">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="Glyph" FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center"
+                           Margin="0,0,6,0"
+                           Text="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}" />
+                <TextBlock Text="{Binding}" VerticalAlignment="Center" />
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}" Value="{x:Null}">
+                    <Setter TargetName="Glyph" Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <Style TargetType="Button" x:Key="ToolButton" BasedOn="{StaticResource {x:Static ToolBar.ButtonStyleKey}}">
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="Margin" Value="1" />
+            <Setter Property="ContentTemplate" Value="{StaticResource GlyphContent}" />
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.45" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Normal (dialog) button with an optional glyph. -->
+        <Style TargetType="Button" x:Key="GlyphButton">
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="MinWidth" Value="80" />
+            <Setter Property="ContentTemplate" Value="{StaticResource GlyphContent}" />
+        </Style>
+
+        <!-- Small square icon-only button. -->
+        <Style TargetType="Button" x:Key="IconOnlyButton">
+            <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="#CCC" />
+        </Style>
+
+        <Style TargetType="TextBlock" x:Key="Glyph">
+            <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
     </Application.Resources>
 </Application>

@@ -1,58 +1,173 @@
 <Window x:Class="VirtualSerial.Gui.Views.MonitorWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="{Binding Title}" Width="1100" Height="600" MinWidth="600" MinHeight="300">
+        Title="{Binding Title}" Width="1100" Height="640" MinWidth="640" MinHeight="320"
+        Icon="/Assets/app.ico">
     <DockPanel>
-        <ToolBarTray DockPanel.Dock="Top">
-            <ToolBar>
-                <Button Style="{StaticResource ToolButton}" Content="{Binding PauseText}" Command="{Binding PauseCommand}" />
-                <Button Style="{StaticResource ToolButton}" Content="Clear" Command="{Binding ClearCommand}" />
-                <Button Style="{StaticResource ToolButton}" Content="Save…" Command="{Binding SaveCommand}" />
-                <Separator />
-                <CheckBox Content="Autoscroll" IsChecked="{Binding AutoScroll}" Margin="6,0" VerticalAlignment="Center" />
-                <Separator />
-                <TextBlock Text="View:" VerticalAlignment="Center" Margin="4,0" />
-                <ComboBox ItemsSource="{Binding ViewModes}" SelectedItem="{Binding ViewMode}" Width="80" />
-                <Separator />
-                <TextBlock Text="Show:" VerticalAlignment="Center" Margin="4,0" />
-                <CheckBox Content="Data" IsChecked="{Binding ShowData}" Margin="4,0" VerticalAlignment="Center" />
-                <CheckBox Content="Lines" IsChecked="{Binding ShowLines}" Margin="4,0" VerticalAlignment="Center" />
-                <CheckBox Content="Settings" IsChecked="{Binding ShowSettings}" Margin="4,0" VerticalAlignment="Center" />
-                <CheckBox Content="Info" IsChecked="{Binding ShowInfo}" Margin="4,0" VerticalAlignment="Center" />
-                <CheckBox Content="Errors" IsChecked="{Binding ShowError}" Margin="4,0" VerticalAlignment="Center" />
-            </ToolBar>
-        </ToolBarTray>
         <StatusBar DockPanel.Dock="Bottom">
-            <StatusBarItem><TextBlock Text="{Binding Status}" /></StatusBarItem>
+            <StatusBarItem><TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" MaxWidth="520" ToolTip="{Binding Status}" /></StatusBarItem>
             <Separator />
-            <StatusBarItem><TextBlock Text="{Binding Counters}" /></StatusBarItem>
+            <StatusBarItem><TextBlock Text="{Binding Counters}" TextTrimming="CharacterEllipsis" /></StatusBarItem>
         </StatusBar>
-        <ListView x:Name="List" ItemsSource="{Binding View}" FontFamily="Consolas" FontSize="12"
-                  VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
-                  ScrollViewer.IsDeferredScrollingEnabled="False">
-            <ListView.ItemsPanel>
-                <ItemsPanelTemplate>
-                    <VirtualizingStackPanel />
-                </ItemsPanelTemplate>
-            </ListView.ItemsPanel>
-            <ListView.ItemContainerStyle>
-                <Style TargetType="ListViewItem">
-                    <Setter Property="Foreground" Value="{Binding Brush}" />
-                    <Setter Property="Padding" Value="0" />
-                    <Setter Property="VerticalContentAlignment" Value="Top" />
-                </Style>
-            </ListView.ItemContainerStyle>
-            <ListView.View>
-                <GridView>
-                    <GridViewColumn Header="Time" DisplayMemberBinding="{Binding Time}" Width="90" />
-                    <GridViewColumn Header="Device" DisplayMemberBinding="{Binding Device}" Width="130" />
-                    <GridViewColumn Header="Kind" DisplayMemberBinding="{Binding Kind}" Width="60" />
-                    <GridViewColumn Header="Direction" DisplayMemberBinding="{Binding Direction}" Width="190" />
-                    <GridViewColumn x:Name="HexColumn" Header="Hex" DisplayMemberBinding="{Binding Hex}" Width="330" />
-                    <GridViewColumn x:Name="AsciiColumn" Header="ASCII" DisplayMemberBinding="{Binding Ascii}" Width="170" />
-                    <GridViewColumn Header="Text" DisplayMemberBinding="{Binding Text}" Width="200" />
-                </GridView>
-            </ListView.View>
-        </ListView>
+
+        <TabControl x:Name="Tabs" Margin="0,2,0,0" BorderThickness="0,1,0,0">
+            <!-- ======================================================= Terminal -->
+            <TabItem DataContext="{Binding Terminal}">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE756;" Margin="0,0,6,0" />
+                        <TextBlock Text="Terminal" />
+                    </StackPanel>
+                </TabItem.Header>
+                <DockPanel>
+                    <ToolBarTray DockPanel.Dock="Top">
+                        <ToolBar>
+                            <Button Style="{StaticResource ToolButton}" Tag="{Binding PauseGlyph}" Content="{Binding PauseText}" Command="{Binding PauseCommand}" />
+                            <Button Style="{StaticResource ToolButton}" Tag="&#xE894;" Content="Clear" Command="{Binding ClearCommand}" />
+                            <Button Style="{StaticResource ToolButton}" Tag="&#xE8C8;" Content="Copy all" Command="{Binding CopyAllCommand}"
+                                    ToolTip="Copy all lines (select lines and press Ctrl+C to copy only those)" />
+                            <Separator />
+                            <TextBlock Text="Encoding:" VerticalAlignment="Center" Margin="4,0" />
+                            <ComboBox ItemsSource="{Binding EncodingChoices}" SelectedItem="{Binding Encoding}" Width="70" />
+                            <CheckBox Content="Timestamps" IsChecked="{Binding ShowTimestamps}" Margin="8,0,4,0" VerticalAlignment="Center" />
+                            <CheckBox Content="Show CR/LF" IsChecked="{Binding ShowLineEnds}" Margin="4,0" VerticalAlignment="Center"
+                                      ToolTip="Show line endings as ⟨CR⟩ ⟨LF⟩. Other control bytes are always shown as ⟨hex⟩." />
+                            <CheckBox Content="Autoscroll" IsChecked="{Binding AutoScroll}" Margin="4,0" VerticalAlignment="Center" />
+                            <Separator />
+                            <TextBlock Text="New line after" VerticalAlignment="Center" Margin="4,0" />
+                            <TextBox Text="{Binding IdleGap, UpdateSourceTrigger=PropertyChanged}" Width="44" VerticalContentAlignment="Center"
+                                     ToolTip="Start a new line when the same direction was quiet this long (milliseconds). 0 = only at CR/LF or a change of direction." />
+                            <TextBlock Text="ms idle" VerticalAlignment="Center" Margin="4,0" />
+                        </ToolBar>
+                    </ToolBarTray>
+
+                    <!-- Send bar -->
+                    <Border DockPanel.Dock="Bottom" Background="#F5F7FA" BorderBrush="#DDD" BorderThickness="0,1,0,0" Padding="6">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Bottom" Text="{Binding SendStatus}" Foreground="DimGray" FontSize="11" Margin="2,3,0,0" />
+                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                                <ComboBox ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedDevice}" Width="140" Margin="0,0,4,0"
+                                          ToolTip="Device to send to"
+                                          Visibility="{Binding ShowDeviceSelector, Converter={StaticResource BoolToVis}}" />
+                                <ComboBox ItemsSource="{Binding Endpoints}" SelectedItem="{Binding SelectedEndpoint}" Width="150" Margin="0,0,4,0"
+                                          ToolTip="{Binding SendTargetHint}" />
+                            </StackPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <ComboBox ItemsSource="{Binding LineEndingChoices}" SelectedItem="{Binding LineEnding}" Width="70" Margin="4,0"
+                                          ToolTip="Line ending appended to each send" />
+                                <CheckBox Content="Hex" IsChecked="{Binding HexInput}" VerticalAlignment="Center" Margin="4,0,8,0"
+                                          ToolTip="Type bytes in hex, e.g. 01 03 FF" />
+                                <Button Style="{StaticResource GlyphButton}" Tag="&#xE724;" Content="Send" Command="{Binding SendCommand}"
+                                        ToolTip="{Binding SendTargetHint}" />
+                            </StackPanel>
+                            <Grid>
+                                <TextBox x:Name="SendBox" Text="{Binding SendText, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas"
+                                         VerticalContentAlignment="Center" MinHeight="24" PreviewKeyDown="OnSendBoxKeyDown" />
+                                <TextBlock Text="{Binding SendHint}" Foreground="#9E9E9E" FontStyle="Italic" Margin="6,0" VerticalAlignment="Center"
+                                           IsHitTestVisible="False">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Text, ElementName=SendBox}" Value="">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </DockPanel>
+                    </Border>
+
+                    <ListBox x:Name="TerminalList" ItemsSource="{Binding Lines}" FontFamily="Consolas" FontSize="13"
+                             SelectionMode="Extended" BorderThickness="0" Background="#FCFCFD"
+                             VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
+                             KeyDown="OnTerminalKeyDown" Grid.IsSharedSizeScope="True">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="2,0" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" SharedSizeGroup="Time" />
+                                        <ColumnDefinition Width="Auto" SharedSizeGroup="Source" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Time}" Foreground="#9E9E9E" Margin="0,0,10,0"
+                                               Visibility="{Binding DataContext.ShowTimestamps, RelativeSource={RelativeSource AncestorType=ListBox}, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Source}" Foreground="{Binding Brush}" Opacity="0.75"
+                                               MaxWidth="260" Margin="0,0,10,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Source}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Text}" Foreground="{Binding Brush}" TextWrapping="Wrap" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </TabItem>
+
+            <!-- ======================================================= Events -->
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE8FD;" Margin="0,0,6,0" />
+                        <TextBlock Text="Events" />
+                    </StackPanel>
+                </TabItem.Header>
+                <DockPanel>
+                    <ToolBarTray DockPanel.Dock="Top">
+                        <ToolBar>
+                            <Button Style="{StaticResource ToolButton}" Tag="{Binding PauseGlyph}" Content="{Binding PauseText}" Command="{Binding PauseCommand}" />
+                            <Button Style="{StaticResource ToolButton}" Tag="&#xE894;" Content="Clear" Command="{Binding ClearCommand}" />
+                            <Button Style="{StaticResource ToolButton}" Tag="&#xE74E;" Content="Save…" Command="{Binding SaveCommand}" />
+                            <Separator />
+                            <CheckBox Content="Autoscroll" IsChecked="{Binding AutoScroll}" Margin="6,0" VerticalAlignment="Center" />
+                            <Separator />
+                            <TextBlock Text="View:" VerticalAlignment="Center" Margin="4,0" />
+                            <ComboBox ItemsSource="{Binding ViewModes}" SelectedItem="{Binding ViewMode}" Width="80" />
+                            <Separator />
+                            <TextBlock Text="Show:" VerticalAlignment="Center" Margin="4,0" />
+                            <CheckBox Content="Data" IsChecked="{Binding ShowData}" Margin="4,0" VerticalAlignment="Center" />
+                            <CheckBox Content="Lines" IsChecked="{Binding ShowLines}" Margin="4,0" VerticalAlignment="Center" />
+                            <CheckBox Content="Settings" IsChecked="{Binding ShowSettings}" Margin="4,0" VerticalAlignment="Center" />
+                            <CheckBox Content="Info" IsChecked="{Binding ShowInfo}" Margin="4,0" VerticalAlignment="Center" />
+                            <CheckBox Content="Errors" IsChecked="{Binding ShowError}" Margin="4,0" VerticalAlignment="Center" />
+                        </ToolBar>
+                    </ToolBarTray>
+                    <ListView x:Name="List" ItemsSource="{Binding View}" FontFamily="Consolas" FontSize="12"
+                              VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                              ScrollViewer.IsDeferredScrollingEnabled="False" BorderThickness="0">
+                        <ListView.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel />
+                            </ItemsPanelTemplate>
+                        </ListView.ItemsPanel>
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="Foreground" Value="{Binding Brush}" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="VerticalContentAlignment" Value="Top" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.View>
+                            <GridView>
+                                <GridViewColumn Header="Time" DisplayMemberBinding="{Binding Time}" Width="90" />
+                                <GridViewColumn Header="Device" DisplayMemberBinding="{Binding Device}" Width="130" />
+                                <GridViewColumn Header="Kind" DisplayMemberBinding="{Binding Kind}" Width="60" />
+                                <GridViewColumn Header="Direction" DisplayMemberBinding="{Binding Direction}" Width="190" />
+                                <GridViewColumn x:Name="HexColumn" Header="Hex" DisplayMemberBinding="{Binding Hex}" Width="330" />
+                                <GridViewColumn x:Name="AsciiColumn" Header="ASCII" DisplayMemberBinding="{Binding Ascii}" Width="170" />
+                                <GridViewColumn Header="Text" DisplayMemberBinding="{Binding Text}" Width="200" />
+                            </GridView>
+                        </ListView.View>
+                    </ListView>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
     </DockPanel>
 </Window>
