@@ -20,6 +20,7 @@ splitters, spies, bridges and serial-over-network, with a live traffic monitor.
 | `splitter` | One source port (real or virtual) shared by several virtual ports |
 | `mapper` | Spy: a virtual port forwarded to a real port, so you can watch an application talk to a device |
 | `bridge` | Joins any two ports, real or virtual (wiring crossed or straight) |
+| `hub` | Joins any number of endpoints (virtual ports, existing ports, TCP server or client, UDP, pipes): data from each goes to all the others. Use it for three or more ports, or to add a TCP port to a pair |
 | `tcpserver` | Serves a port over TCP: raw, Telnet or RFC 2217 (remote baud rate and control lines), one or many clients |
 | `tcpclient` | Connects a port to a remote TCP server, reconnecting automatically |
 | `udp` | Sends and receives port data as UDP datagrams |
@@ -49,6 +50,12 @@ vsp monitor spy --hex
 
 # One GPS on COM4 shared by three applications
 vsp create splitter source=COM4 ports=COM21,COM22,COM23
+
+# Three virtual ports and a TCP port, all hearing each other
+vsp create hub "endpoints=COM10;COM11;COM12;tcpserver 5000"
+
+# Type into a device: send to the application on COM10
+vsp send "Hub COM10 + COM11 + COM12 + tcp :5000" --to COM10 "AT\r\n"
 
 vsp list
 vsp stop spy
@@ -99,3 +106,35 @@ installing user.
 
 Bridges, TCP and UDP between existing COM ports work without the driver. Anything that
 creates a virtual port needs the driver installed.
+
+### Hub endpoints
+
+A hub's `endpoints` setting has one endpoint per line (or separated by `;` on the command line):
+
+```text
+virtual COM10                         a new virtual port (just "COM10" works too)
+existing COM3 baud=115200 format=8N1 flow=rtscts
+tcpserver 5000 address=0.0.0.0 protocol=raw maxclients=4 whenfull=replaceoldest
+tcpclient 192.168.1.50:4001 protocol=rfc2217 reconnect=3
+udp 6000 remote=192.168.1.255:6000 broadcast=true
+pipe \\.\pipe\vm-com1 role=server
+```
+
+Each endpoint sees the combined DTR/RTS of all the others, mapped by the `signals` setting.
+
+## Using it without administrator rights
+
+Installing needs an administrator once (it installs the driver and the service). After that the
+service does the privileged work, and anyone allowed by `VirtualSerial:ControlAccess` in
+`C:\Program Files\VirtualSerial\appsettings.json` can create, edit and monitor devices with the GUI
+or `vsp`, without elevation. The default is `Users` (every local user). Other values:
+`Interactive`, `AuthenticatedUsers`, `Administrators` (nobody else), or group and user names
+separated by commas. Set it at install time with `.\scripts\install.ps1 -ControlAccess "MYPC\SerialUsers"`,
+or edit the file and restart the service.
+
+## Left-over virtual ports
+
+Virtual ports stay in place while their device is being edited, so applications keep their port.
+Once no device owns a port any more (device deleted, stopped, or its port renamed), the service
+removes it, but only after the last application has closed it; it checks again every few seconds.
+`vsp cleanup` (or **Clean up ports** in the GUI) does it immediately and says which ports are still in use.

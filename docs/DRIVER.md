@@ -47,7 +47,7 @@ driver should be attestation signed through the Microsoft Partner Center instead
 | `Driver did not start for ROOT\PORTS\...` | `pnputil /enum-drivers` lists `vsport.inf`? Device Manager status of the port (Code 52 → see above, Code 10 → see Event Viewer > Applications and Services > Microsoft > Windows > DriverFrameworks-UserMode) |
 | Port exists but `Access denied` on open | Another application has it open. Ports are exclusive. |
 | Engine cannot open the control channel | The service must run as LocalSystem or the CLI/engine must be elevated. |
-| Leftover ports after a crash | They are removed the next time the engine starts. `pnputil /remove-device` works too. |
+| Left-over ports (a port no device owns) | The service removes them once no application has them open. `vsp cleanup` or **Clean up ports** in the GUI does it now and names any port still in use. As a last resort: `pnputil /remove-device <instance id>` from an elevated prompt. |
 
 ## Removing
 

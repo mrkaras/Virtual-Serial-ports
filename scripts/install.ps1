@@ -8,12 +8,19 @@
 
 .PARAMETER DriverPath
     Folder with the driver package. Skipped with -NoDriver.
+
+.PARAMETER ControlAccess
+    Who besides Administrators may configure devices with the GUI and vsp, without elevation.
+    "Users" (default: every local user), "Interactive", "AuthenticatedUsers", "Administrators" (nobody else),
+    or group/user names such as "MYPC\SerialUsers" (comma separated). Stored in appsettings.json;
+    when omitted on a reinstall the existing setting is kept.
 #>
 [CmdletBinding()]
 param(
     [string]$AppPath,
     [string]$DriverPath,
     [string]$InstallDir = (Join-Path $env:ProgramFiles 'VirtualSerial'),
+    [string]$ControlAccess,
     [switch]$NoDriver
 )
 
@@ -44,7 +51,22 @@ if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service VirtualSerial -Force }
 
 Write-Host "Copying applications to $InstallDir"
 New-Item -ItemType Directory -Force $InstallDir | Out-Null
+if (Get-Process VirtualSerial.Gui -ErrorAction SilentlyContinue) {
+    throw 'Close the VirtualSerial app (VirtualSerial.Gui.exe) first, so its files can be replaced.'
+}
+$settingsFile = Join-Path $InstallDir 'appsettings.json'
+$oldSettings = if (Test-Path $settingsFile) { Get-Content $settingsFile -Raw } else { $null }
 Copy-Item (Join-Path $AppPath '*') $InstallDir -Recurse -Force
+if ($oldSettings) { Set-Content $settingsFile $oldSettings -Encoding UTF8 -NoNewline }   # keep local changes
+if ($ControlAccess) {
+    $json = Get-Content $settingsFile -Raw | ConvertFrom-Json
+    if (-not $json.VirtualSerial) { $json | Add-Member -NotePropertyName VirtualSerial -NotePropertyValue ([pscustomobject]@{}) }
+    $json.VirtualSerial | Add-Member -NotePropertyName ControlAccess -NotePropertyValue $ControlAccess -Force
+    $json | ConvertTo-Json -Depth 10 | Set-Content $settingsFile -Encoding UTF8
+}
+$access = (Get-Content $settingsFile -Raw | ConvertFrom-Json).VirtualSerial.ControlAccess
+if (-not $access) { $access = 'Users' }
+Write-Host "Device configuration allowed for: Administrators, $access (VirtualSerial:ControlAccess in $settingsFile)"
 
 $exe = Join-Path $InstallDir 'VirtualSerial.Service.exe'
 if (-not $svc) {
