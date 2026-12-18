@@ -1,0 +1,209 @@
+/*
+ * vsp_serial.h - serial port IOCTL codes and structures.
+ *
+ * These mirror ntddser.h. They are redeclared here (with VSP_ prefixes on the
+ * structures) because ntddser.h conflicts with headers pulled in by wdf.h in
+ * user mode.
+ */
+#pragma once
+
+#define VSP_SER_IOCTL(fn) CTL_CODE(0x0000001b, (fn), METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+#define VSP_IOCTL_SERIAL_SET_BAUD_RATE        VSP_SER_IOCTL(1)
+#define VSP_IOCTL_SERIAL_SET_QUEUE_SIZE       VSP_SER_IOCTL(2)
+#define VSP_IOCTL_SERIAL_SET_LINE_CONTROL     VSP_SER_IOCTL(3)
+#define VSP_IOCTL_SERIAL_SET_BREAK_ON         VSP_SER_IOCTL(4)
+#define VSP_IOCTL_SERIAL_SET_BREAK_OFF        VSP_SER_IOCTL(5)
+#define VSP_IOCTL_SERIAL_IMMEDIATE_CHAR       VSP_SER_IOCTL(6)
+#define VSP_IOCTL_SERIAL_SET_TIMEOUTS         VSP_SER_IOCTL(7)
+#define VSP_IOCTL_SERIAL_GET_TIMEOUTS         VSP_SER_IOCTL(8)
+#define VSP_IOCTL_SERIAL_SET_DTR              VSP_SER_IOCTL(9)
+#define VSP_IOCTL_SERIAL_CLR_DTR              VSP_SER_IOCTL(10)
+#define VSP_IOCTL_SERIAL_RESET_DEVICE         VSP_SER_IOCTL(11)
+#define VSP_IOCTL_SERIAL_SET_RTS              VSP_SER_IOCTL(12)
+#define VSP_IOCTL_SERIAL_CLR_RTS              VSP_SER_IOCTL(13)
+#define VSP_IOCTL_SERIAL_SET_XOFF             VSP_SER_IOCTL(14)
+#define VSP_IOCTL_SERIAL_SET_XON              VSP_SER_IOCTL(15)
+#define VSP_IOCTL_SERIAL_GET_WAIT_MASK        VSP_SER_IOCTL(16)
+#define VSP_IOCTL_SERIAL_SET_WAIT_MASK        VSP_SER_IOCTL(17)
+#define VSP_IOCTL_SERIAL_WAIT_ON_MASK         VSP_SER_IOCTL(18)
+#define VSP_IOCTL_SERIAL_PURGE                VSP_SER_IOCTL(19)
+#define VSP_IOCTL_SERIAL_GET_BAUD_RATE        VSP_SER_IOCTL(20)
+#define VSP_IOCTL_SERIAL_GET_LINE_CONTROL     VSP_SER_IOCTL(21)
+#define VSP_IOCTL_SERIAL_GET_CHARS            VSP_SER_IOCTL(22)
+#define VSP_IOCTL_SERIAL_SET_CHARS            VSP_SER_IOCTL(23)
+#define VSP_IOCTL_SERIAL_GET_HANDFLOW         VSP_SER_IOCTL(24)
+#define VSP_IOCTL_SERIAL_SET_HANDFLOW         VSP_SER_IOCTL(25)
+#define VSP_IOCTL_SERIAL_GET_MODEMSTATUS      VSP_SER_IOCTL(26)
+#define VSP_IOCTL_SERIAL_GET_COMMSTATUS       VSP_SER_IOCTL(27)
+#define VSP_IOCTL_SERIAL_XOFF_COUNTER         VSP_SER_IOCTL(28)
+#define VSP_IOCTL_SERIAL_GET_PROPERTIES       VSP_SER_IOCTL(29)
+#define VSP_IOCTL_SERIAL_GET_DTRRTS           VSP_SER_IOCTL(30)
+#define VSP_IOCTL_SERIAL_LSRMST_INSERT        VSP_SER_IOCTL(31)
+#define VSP_IOCTL_SERIAL_CONFIG_SIZE          VSP_SER_IOCTL(32)
+#define VSP_IOCTL_SERIAL_GET_COMMCONFIG       VSP_SER_IOCTL(33)
+#define VSP_IOCTL_SERIAL_SET_COMMCONFIG       VSP_SER_IOCTL(34)
+#define VSP_IOCTL_SERIAL_GET_STATS            VSP_SER_IOCTL(35)
+#define VSP_IOCTL_SERIAL_CLEAR_STATS          VSP_SER_IOCTL(36)
+#define VSP_IOCTL_SERIAL_GET_MODEM_CONTROL    VSP_SER_IOCTL(37)
+#define VSP_IOCTL_SERIAL_SET_MODEM_CONTROL    VSP_SER_IOCTL(38)
+#define VSP_IOCTL_SERIAL_SET_FIFO_CONTROL     VSP_SER_IOCTL(39)
+#define VSP_IOCTL_SERIAL_APPLY_DEFAULT_CONFIG VSP_SER_IOCTL(40)
+
+/* Line control */
+#define VSP_STOP_BIT_1      0
+#define VSP_STOP_BITS_1_5   1
+#define VSP_STOP_BITS_2     2
+#define VSP_NO_PARITY       0
+#define VSP_ODD_PARITY      1
+#define VSP_EVEN_PARITY     2
+#define VSP_MARK_PARITY     3
+#define VSP_SPACE_PARITY    4
+
+/* SERIAL_HANDFLOW.ControlHandShake */
+#define VSP_SERIAL_DTR_MASK           0x00000003
+#define VSP_SERIAL_DTR_CONTROL        0x00000001
+#define VSP_SERIAL_DTR_HANDSHAKE      0x00000002
+#define VSP_SERIAL_CTS_HANDSHAKE      0x00000008
+#define VSP_SERIAL_DSR_HANDSHAKE      0x00000010
+#define VSP_SERIAL_DCD_HANDSHAKE      0x00000020
+#define VSP_SERIAL_DSR_SENSITIVITY    0x00000040
+#define VSP_SERIAL_ERROR_ABORT        0x80000000
+
+/* SERIAL_HANDFLOW.FlowReplace */
+#define VSP_SERIAL_AUTO_TRANSMIT      0x00000001
+#define VSP_SERIAL_AUTO_RECEIVE       0x00000002
+#define VSP_SERIAL_ERROR_CHAR         0x00000004
+#define VSP_SERIAL_NULL_STRIPPING     0x00000008
+#define VSP_SERIAL_BREAK_CHAR         0x00000010
+#define VSP_SERIAL_RTS_MASK           0x000000c0
+#define VSP_SERIAL_RTS_CONTROL        0x00000040
+#define VSP_SERIAL_RTS_HANDSHAKE      0x00000080
+#define VSP_SERIAL_TRANSMIT_TOGGLE    0x000000c0
+
+/* Wait-mask events */
+#define VSP_SERIAL_EV_RXCHAR    0x0001
+#define VSP_SERIAL_EV_RXFLAG    0x0002
+#define VSP_SERIAL_EV_TXEMPTY   0x0004
+#define VSP_SERIAL_EV_CTS       0x0008
+#define VSP_SERIAL_EV_DSR       0x0010
+#define VSP_SERIAL_EV_RLSD      0x0020
+#define VSP_SERIAL_EV_BREAK     0x0040
+#define VSP_SERIAL_EV_ERR       0x0080
+#define VSP_SERIAL_EV_RING      0x0100
+#define VSP_SERIAL_EV_PERR      0x0200
+#define VSP_SERIAL_EV_RX80FULL  0x0400
+#define VSP_SERIAL_EV_EVENT1    0x0800
+#define VSP_SERIAL_EV_EVENT2    0x1000
+
+/* Purge */
+#define VSP_SERIAL_PURGE_TXABORT 0x00000001
+#define VSP_SERIAL_PURGE_RXABORT 0x00000002
+#define VSP_SERIAL_PURGE_TXCLEAR 0x00000004
+#define VSP_SERIAL_PURGE_RXCLEAR 0x00000008
+
+/* Modem status register */
+#define VSP_SERIAL_MSR_CTS  0x10
+#define VSP_SERIAL_MSR_DSR  0x20
+#define VSP_SERIAL_MSR_RI   0x40
+#define VSP_SERIAL_MSR_DCD  0x80
+
+/* Modem control register */
+#define VSP_SERIAL_MCR_DTR  0x01
+#define VSP_SERIAL_MCR_RTS  0x02
+#define VSP_SERIAL_MCR_OUT2 0x08
+
+/* GET_DTRRTS */
+#define VSP_SERIAL_DTR_STATE 0x01
+#define VSP_SERIAL_RTS_STATE 0x02
+
+/* Errors */
+#define VSP_SERIAL_ERROR_BREAK        0x00000001
+#define VSP_SERIAL_ERROR_FRAMING      0x00000002
+#define VSP_SERIAL_ERROR_OVERRUN      0x00000004
+#define VSP_SERIAL_ERROR_QUEUEOVERRUN 0x00000008
+#define VSP_SERIAL_ERROR_PARITY       0x00000010
+
+/* Hold reasons */
+#define VSP_SERIAL_TX_WAITING_FOR_CTS      0x00000001
+#define VSP_SERIAL_TX_WAITING_FOR_DSR      0x00000002
+#define VSP_SERIAL_TX_WAITING_FOR_DCD      0x00000004
+#define VSP_SERIAL_TX_WAITING_FOR_XON      0x00000008
+#define VSP_SERIAL_TX_WAITING_XOFF_SENT    0x00000010
+#define VSP_SERIAL_TX_WAITING_ON_BREAK     0x00000020
+
+typedef struct _VSP_SERIAL_BAUD_RATE { ULONG BaudRate; } VSP_SERIAL_BAUD_RATE;
+
+typedef struct _VSP_SERIAL_LINE_CONTROL {
+    UCHAR StopBits;
+    UCHAR Parity;
+    UCHAR WordLength;
+} VSP_SERIAL_LINE_CONTROL;
+
+typedef struct _VSP_SERIAL_TIMEOUTS {
+    ULONG ReadIntervalTimeout;
+    ULONG ReadTotalTimeoutMultiplier;
+    ULONG ReadTotalTimeoutConstant;
+    ULONG WriteTotalTimeoutMultiplier;
+    ULONG WriteTotalTimeoutConstant;
+} VSP_SERIAL_TIMEOUTS;
+
+typedef struct _VSP_SERIAL_QUEUE_SIZE {
+    ULONG InSize;
+    ULONG OutSize;
+} VSP_SERIAL_QUEUE_SIZE;
+
+typedef struct _VSP_SERIAL_CHARS {
+    UCHAR EofChar;
+    UCHAR ErrorChar;
+    UCHAR BreakChar;
+    UCHAR EventChar;
+    UCHAR XonChar;
+    UCHAR XoffChar;
+} VSP_SERIAL_CHARS;
+
+typedef struct _VSP_SERIAL_HANDFLOW {
+    ULONG ControlHandShake;
+    ULONG FlowReplace;
+    LONG  XonLimit;
+    LONG  XoffLimit;
+} VSP_SERIAL_HANDFLOW;
+
+typedef struct _VSP_SERIAL_STATUS {
+    ULONG   Errors;
+    ULONG   HoldReasons;
+    ULONG   AmountInInQueue;
+    ULONG   AmountInOutQueue;
+    BOOLEAN EofReceived;
+    BOOLEAN WaitForImmediate;
+} VSP_SERIAL_STATUS;
+
+typedef struct _VSP_SERIALPERF_STATS {
+    ULONG ReceivedCount;
+    ULONG TransmittedCount;
+    ULONG FrameErrorCount;
+    ULONG SerialOverrunErrorCount;
+    ULONG BufferOverrunErrorCount;
+    ULONG ParityErrorCount;
+} VSP_SERIALPERF_STATS;
+
+typedef struct _VSP_SERIAL_COMMPROP {
+    USHORT PacketLength;
+    USHORT PacketVersion;
+    ULONG  ServiceMask;
+    ULONG  Reserved1;
+    ULONG  MaxTxQueue;
+    ULONG  MaxRxQueue;
+    ULONG  MaxBaud;
+    ULONG  ProvSubType;
+    ULONG  ProvCapabilities;
+    ULONG  SettableParams;
+    ULONG  SettableBaud;
+    USHORT SettableData;
+    USHORT SettableStopParity;
+    ULONG  CurrentTxQueue;
+    ULONG  CurrentRxQueue;
+    ULONG  ProvSpec1;
+    ULONG  ProvSpec2;
+    WCHAR  ProvChar[1];
+} VSP_SERIAL_COMMPROP;

@@ -1,0 +1,103 @@
+;
+; vsport.inf - Virtual Serial Port (UMDF 2)
+;
+; Devices are created and removed by the VirtualSerial engine (root-enumerated,
+; hardware ID VirtualSerial\VSPort). Installing this INF only stages the driver.
+;
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = Ports
+ClassGuid   = {4D36E978-E325-11CE-BFC1-08002BE10318}
+Provider    = %ProviderString%
+CatalogFile = vsport.cat
+DriverVer   = 12/18/2026,1.0.0.0
+PnpLockdown = 1
+
+[Manufacturer]
+%ManufacturerString% = VirtualSerial, NT$ARCH$.10.0...17134, NT$ARCH$.10.0...22000
+
+[VirtualSerial.NT$ARCH$.10.0...17134]
+%DeviceName% = VSPort_Install, VirtualSerial\VSPort
+
+[VirtualSerial.NT$ARCH$.10.0...22000]
+%DeviceName% = VSPort_Install_Win11, VirtualSerial\VSPort
+
+[SourceDisksNames]
+1 = %MediaDescription%
+
+[SourceDisksFiles]
+vsport.dll = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+; ---------------- Windows 11 ----------------
+
+[VSPort_Install_Win11.NT]
+CopyFiles = UMDriverCopy
+Include   = WUDFRD.inf
+Needs     = WUDFRD.NT
+
+[VSPort_Install_Win11.NT.hw]
+AddReg  = VSPort_HW_AddReg
+Include = WUDFRD.inf
+Needs   = WUDFRD.NT.HW
+
+[VSPort_Install_Win11.NT.Services]
+Include = WUDFRD.inf
+Needs   = WUDFRD.NT.Services
+
+[VSPort_Install_Win11.NT.Wdf]
+UmdfService                = VSPort, VSPort_Umdf_Install
+UmdfServiceOrder           = VSPort
+UmdfImpersonationLevel     = Impersonation
+UmdfKernelModeClientPolicy = AllowKernelModeClients
+UmdfFileObjectPolicy       = AllowNullAndUnknownFileObjects
+UmdfFsContextUsePolicy     = CannotUseFsContexts
+
+; ---------------- Windows 10 ----------------
+
+[VSPort_Install.NT]
+CopyFiles = UMDriverCopy
+
+[VSPort_Install.NT.hw]
+AddReg = VSPort_HW_AddReg
+
+[VSPort_Install.NT.Services]
+AddService = WUDFRd, 0x000001fa, WUDFRD_ServiceInstall
+
+[VSPort_Install.NT.Wdf]
+UmdfService                = VSPort, VSPort_Umdf_Install
+UmdfServiceOrder           = VSPort
+UmdfImpersonationLevel     = Impersonation
+UmdfKernelModeClientPolicy = AllowKernelModeClients
+UmdfFileObjectPolicy       = AllowNullAndUnknownFileObjects
+UmdfFsContextUsePolicy     = CannotUseFsContexts
+
+[WUDFRD_ServiceInstall]
+DisplayName   = %WudfRdDisplayName%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\WUDFRd.sys
+
+; ---------------- Shared ----------------
+
+[VSPort_Umdf_Install]
+UmdfLibraryVersion = $UMDFVERSION$
+ServiceBinary      = %13%\vsport.dll
+
+[VSPort_HW_AddReg]
+HKR,,DeviceType,0x10001,0x0000001b     ; FILE_DEVICE_SERIAL_PORT
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;WD)"
+
+[UMDriverCopy]
+vsport.dll
+
+[Strings]
+ProviderString     = "VirtualSerial"
+ManufacturerString = "VirtualSerial"
+DeviceName         = "Virtual Serial Port"
+MediaDescription   = "VirtualSerial Driver Installation Media"
+WudfRdDisplayName  = "Windows Driver Foundation - User-mode Driver Framework Reflector"
