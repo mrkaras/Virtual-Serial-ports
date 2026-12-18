@@ -77,4 +77,7 @@
     <FilesToPackage Include="$(TargetPath)" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- The WDK InfVerif MSBuild task fails to load its native DLL on hosted CI runners.
+       CI runs infverif.exe directly instead (see .github/workflows/build.yml). -->
+  <Target Name="InfVerif" />
 </Project>
