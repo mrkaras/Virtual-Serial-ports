@@ -94,6 +94,7 @@ public sealed class Engine : IAsyncDisposable
                 _log.LogError(ex, "Device {Name} ({Id}) could not be loaded", cfg.Name, cfg.Id);
             }
         }
+        ScheduleCleanup(TimeSpan.FromSeconds(5));
     }
 
     private static IEnumerable<string> SafeVirtualPorts(DeviceConfig c)
@@ -148,6 +149,7 @@ public sealed class Engine : IAsyncDisposable
             await d.StopAsync().ConfigureAwait(false);
             d.Reconfigure(cfg);
             Save();
+            ScheduleCleanup(TimeSpan.FromSeconds(1));
         }
         finally
         {
@@ -167,6 +169,7 @@ public sealed class Engine : IAsyncDisposable
             await d.StopAsync().ConfigureAwait(false);
             lock (_devices) _devices.Remove(d);
             Save();
+            ScheduleCleanup(TimeSpan.FromSeconds(1));
             DeviceRemoved?.Invoke(d.Config.Id);
         }
         finally
@@ -196,8 +199,80 @@ public sealed class Engine : IAsyncDisposable
             d.Config.Enabled = false;
             Save();
         }
+        ScheduleCleanup(TimeSpan.FromSeconds(1));
         return d.GetInfo();
     }
+
+    // ------------------------------------------------------------------ virtual port housekeeping
+
+    private Timer? _cleanupTimer;
+    private int _cleanupRunning;
+
+    /// <summary>Ports that must not be removed: those of enabled devices and of devices still running.</summary>
+    private HashSet<string> OwnedPorts()
+    {
+        var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in Devices)
+            if (d.Config.Enabled || d.State is DeviceState.Running or DeviceState.Starting)
+                foreach (var p in d.VirtualPorts) keep.Add(p);
+        return keep;
+    }
+
+    /// <summary>
+    /// Removes virtual ports that no device owns any more (device deleted, stopped, or renamed its ports).
+    /// A port an application still has open is skipped and retried by the background check.
+    /// </summary>
+    public async Task<IReadOnlyList<PortCleanupInfo>> CleanupPortsAsync()
+    {
+        if (!VirtualPortManager.IsAdministrator())
+            throw new UnauthorizedAccessException("Removing virtual ports needs the VirtualSerial service (or an elevated engine).");
+        var results = await Task.Run(() =>
+        {
+            var r = Ports.RemoveAllExcept(OwnedPorts());
+            VirtualPortManager.RemoveStaleSerialCommEntries();
+            return r;
+        }).ConfigureAwait(false);
+        foreach (var r in results)
+        {
+            if (r.Result == PortRemoval.Removed) _log.LogInformation("Removed unused virtual port {Port}", r.PortName);
+            else _log.LogInformation("Virtual port {Port} not removed yet: {Detail}", r.PortName, r.Detail);
+        }
+        return results.Select(r => new PortCleanupInfo
+        {
+            PortName = r.PortName,
+            Result = r.Result switch { PortRemoval.Removed => "removed", PortRemoval.InUse => "inUse", _ => "failed" },
+            Detail = r.Detail,
+        }).ToList();
+    }
+
+    private void ScheduleCleanup(TimeSpan delay)
+    {
+        if (!_options.CleanupStalePorts || !VirtualPortManager.IsAdministrator()) return;
+        _cleanupTimer ??= new Timer(_ => _ = BackgroundCleanupAsync(), null, Timeout.Infinite, Timeout.Infinite);
+        _cleanupTimer.Change(delay, TimeSpan.FromSeconds(10));
+    }
+
+    private async Task BackgroundCleanupAsync()
+    {
+        if (Interlocked.Exchange(ref _cleanupRunning, 1) == 1) return;
+        try
+        {
+            var keep = OwnedPorts();
+            var stale = await Task.Run(() => Ports.List().Where(n => !keep.Contains(n.PortName)).ToList()).ConfigureAwait(false);
+            if (stale.Count == 0)
+            {
+                _cleanupTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+                return;
+            }
+            await CleanupPortsAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) { _log.LogDebug(ex, "Background port cleanup failed"); }
+        finally { Interlocked.Exchange(ref _cleanupRunning, 0); }
+    }
+
+    /// <summary>Writes bytes to one endpoint of a running device, as if they came from the other side.</summary>
+    public Task SendDataAsync(string id, string? endpoint, byte[] data, CancellationToken ct = default) =>
+        Get(id).SendAsync(endpoint, data, ct);
 
     public IReadOnlyList<DeviceConfig> ExportConfig() => Devices.Select(d => d.Config.Clone()).ToList();
 
@@ -215,18 +290,39 @@ public sealed class Engine : IAsyncDisposable
 
     public IReadOnlyList<PortInfo> ListPorts()
     {
-        var owners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var owners = new Dictionary<string, Device>(StringComparer.OrdinalIgnoreCase);
         foreach (var d in Devices)
-            foreach (var p in d.VirtualPorts) owners.TryAdd(p, d.Config.Id);
+            foreach (var p in d.VirtualPorts) owners.TryAdd(p, d);
+        var nodes = new Dictionary<string, VirtualPortNode>(StringComparer.OrdinalIgnoreCase);
+        try { foreach (var n in Ports.List()) nodes.TryAdd(n.PortName, n); } catch { /* SetupAPI unavailable */ }
+
         var result = new List<PortInfo>();
-        foreach (var name in VirtualPortManager.GetSystemPortNames())
+        void Add(string name)
         {
-            owners.TryGetValue(name, out var owner);
-            result.Add(new PortInfo { Name = name, Kind = owner is null ? "system" : "virtual", OwnerDeviceId = owner });
+            if (result.Any(r => r.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) return;
+            var info = new PortInfo { Name = name };
+            if (owners.TryGetValue(name, out var owner))
+            {
+                info.Kind = "virtual";
+                info.OwnerDeviceId = owner.Config.Id;
+                info.OwnerDeviceName = owner.Config.Name;
+                info.Description = $"virtual, {owner.Config.Name}";
+            }
+            else if (nodes.TryGetValue(name, out var node))
+            {
+                info.Kind = "stale";
+                info.Description = node.Present ? "left-over virtual port (no device owns it)" : "left-over virtual port (not present)";
+            }
+            else
+            {
+                info.Kind = "system";
+                info.Description = "existing port";
+            }
+            result.Add(info);
         }
-        foreach (var (name, owner) in owners)
-            if (!result.Any(r => r.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-                result.Add(new PortInfo { Name = name, Kind = "virtual", OwnerDeviceId = owner });
+        foreach (var name in VirtualPortManager.GetSystemPortNames()) Add(name);
+        foreach (var name in owners.Keys) Add(name);
+        foreach (var name in nodes.Keys) Add(name);
         return result.OrderBy(r => VirtualPortManager.PortSortKey(r.Name)).ThenBy(r => r.Name).ToList();
     }
 
@@ -264,6 +360,7 @@ public sealed class Engine : IAsyncDisposable
             if (v.Length == 0) continue;
             if (f.Kind == FieldKind.Number && !int.TryParse(v, out _)) throw new ArgumentException($"'{f.Label}' must be a number");
             if (f.Kind == FieldKind.Bool) cfg.GetBool(f.Key, false);
+            if (f.Kind == FieldKind.EndpointList) EndpointSpec.ParseList(v);
             if (f.Kind == FieldKind.Choice && f.Choices is { } ch &&
                 !ch.Contains(v, StringComparer.OrdinalIgnoreCase) && !(f.Key.EndsWith("Mode") && v.Equals("memory", StringComparison.OrdinalIgnoreCase)) &&
                 !f.Key.EndsWith("Format"))
@@ -339,6 +436,7 @@ public sealed class Engine : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _cleanupTimer?.Dispose();
         foreach (var d in Devices)
         {
             try { await d.StopAsync().ConfigureAwait(false); }

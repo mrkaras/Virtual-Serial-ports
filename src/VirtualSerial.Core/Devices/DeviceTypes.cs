@@ -41,7 +41,7 @@ public static class DeviceTypes
 
     public static IReadOnlyList<DeviceType> All { get; } =
     [
-        Connector(), Pair(), Splitter(), Mapper(), Bridge(), TcpServer(), TcpClient(), Udp(), Pipe(),
+        Connector(), Pair(), Splitter(), Mapper(), Bridge(), Hub(), TcpServer(), TcpClient(), Udp(), Pipe(),
     ];
 
     public static DeviceType Get(string id) =>
@@ -104,7 +104,7 @@ public static class DeviceTypes
         Descriptor = new("connector", "Connector",
             "A single virtual COM port. Loopback echoes everything back (DTR->DSR/DCD, RTS->CTS); discard swallows the data.",
             [
-                new("port", "Virtual port", PortName, Required: true, Help: "e.g. COM10"),
+                new("port", "Virtual port", PortName, Required: true, Help: "e.g. COM10", PortRole: "virtual"),
                 new("mode", "Behaviour", Choice, "loopback", ["loopback", "discard"]),
                 LogField(),
             ]),
@@ -122,8 +122,8 @@ public static class DeviceTypes
         Descriptor = new("pair", "Pair",
             "Two virtual COM ports connected to each other by a virtual null-modem cable. Whatever one application writes, the other reads.",
             [
-                new("portA", "First port", PortName, Required: true, Help: "e.g. COM10"),
-                new("portB", "Second port", PortName, Required: true, Help: "e.g. COM11"),
+                new("portA", "First port", PortName, Required: true, Help: "e.g. COM10", PortRole: "virtual"),
+                new("portB", "Second port", PortName, Required: true, Help: "e.g. COM11", PortRole: "virtual"),
                 new("signals", "Line wiring", Choice, "auto", SignalModes, "auto = null modem (DTR->DSR+DCD, RTS->CTS)"),
                 new("emulateBaud", "Emulate baud rate", Bool, "false", Help: "Throttle data to the baud rate the applications set."),
                 LogField(),
@@ -148,7 +148,7 @@ public static class DeviceTypes
             "Shares one port among several applications. Data from the source goes to every virtual port; data from any virtual port goes to the source.",
             [
                 .. PortGroup("source", "Source port", "existing"),
-                new("ports", "Virtual ports", FieldKind.PortList, Required: true, Help: "Comma separated, e.g. COM20,COM21,COM22"),
+                new("ports", "Virtual ports", FieldKind.PortList, Required: true, Help: "Comma separated, e.g. COM20,COM21,COM22", PortRole: "virtual"),
                 new("control", "Line/settings control", Choice, "first", ["first", "any"],
                     "first: only the first virtual port drives the source's DTR/RTS and baud rate. any: lines are OR-ed."),
                 new("emulateBaud", "Emulate baud rate", Bool, "false"),
@@ -177,8 +177,8 @@ public static class DeviceTypes
             "Creates a virtual port that forwards everything, including baud rate and control lines, to an existing port. " +
             "Use it to give a device another COM number, or to monitor what an application exchanges with real hardware.",
             [
-                new("port", "Virtual port", PortName, Required: true, Help: "The port applications open, e.g. COM30"),
-                new("target", "Target port", PortName, Required: true, Help: "The existing port, e.g. COM3"),
+                new("port", "Virtual port", PortName, Required: true, Help: "The port applications open, e.g. COM30", PortRole: "virtual"),
+                new("target", "Target port", PortName, Required: true, Help: "The existing port, e.g. COM3", PortRole: "existing"),
                 .. SerialGroup("target", "Target (until the app sets it)", null),
                 new("propagateSettings", "Follow application settings", Bool, "true",
                     Help: "Apply the baud rate / framing the application sets to the target port."),
@@ -304,5 +304,34 @@ public static class DeviceTypes
             new JunctionOptions()),
         VirtualPorts = c => VirtualIn(c, "port"),
         Summarize = c => $"{PortText(c, "port")} <-> {c.Get("pipeName", "?")} ({c.Get("role", "client")})",
+    };
+
+    private static DeviceType Hub() => new()
+    {
+        Descriptor = new("hub", "Hub (mix anything)",
+            "Joins any number of endpoints - virtual ports, existing ports, TCP servers and clients, UDP, pipes - so that " +
+            "data from each one goes to all the others. Use it for three or more ports, or to add a TCP port to a pair.",
+            [
+                new("endpoints", "Endpoints", EndpointList, string.Join("\n", "virtual COM10", "virtual COM11"), Required: true,
+                    Help: "One per line: virtual COM10 | existing COM3 baud=9600 | tcpserver 5000 | tcpclient host:port | udp 6000 remote=host:port | pipe \\\\.\\pipe\\name"),
+                new("signals", "Line wiring", Choice, "auto", SignalModes,
+                    "Each endpoint sees the combined DTR/RTS of all the others (auto = null modem between serial ports)."),
+                new("emulateBaud", "Emulate baud rate", Bool, "false"),
+                LogField(),
+            ]),
+        Build = (c, ctx) =>
+        {
+            var specs = EndpointSpec.ParseList(c.Require("endpoints"));
+            if (specs.Count < 2) throw new ArgumentException("A hub needs at least two endpoints");
+            var eps = specs.Select(s => s.Create(ctx)).ToList();
+            return new DeviceLayout(eps[0], eps.Skip(1).ToList(), new JunctionOptions
+            {
+                Mesh = true,
+                Signals = c.GetEnum("signals", SignalMode.Auto),
+                EmulateBaudRate = c.GetBool("emulateBaud", false),
+            });
+        },
+        VirtualPorts = c => EndpointSpec.ParseList(c.Get("endpoints")).Select(s => s.VirtualPortName).OfType<string>(),
+        Summarize = c => string.Join(" + ", EndpointSpec.ParseList(c.Get("endpoints"))),
     };
 }

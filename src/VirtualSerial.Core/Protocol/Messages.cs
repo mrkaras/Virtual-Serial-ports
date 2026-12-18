@@ -36,6 +36,8 @@ public static class ControlProtocol
         public const string Unsubscribe = "unsubscribe";
         public const string ExportConfig = "exportConfig";     // -> DeviceConfig[]
         public const string ImportConfig = "importConfig";     // { devices: DeviceConfig[], replace: bool }
+        public const string CleanupPorts = "cleanupPorts";     // -> PortCleanupInfo[] (removes virtual ports no device owns)
+        public const string SendData = "sendData";             // SendDataParams: write bytes to one endpoint of a running device
     }
 
     public static class Events
@@ -101,9 +103,28 @@ public sealed class DeviceInfo
 public sealed class PortInfo
 {
     public string Name { get; set; } = "";
-    /// <summary>"virtual" (created by VirtualSerial), or "system".</summary>
+    /// <summary>"virtual" (owned by a device), "stale" (left-over virtual port no device owns), or "system" (any other port).</summary>
     public string Kind { get; set; } = "";
     public string? OwnerDeviceId { get; set; }
+    public string? OwnerDeviceName { get; set; }
+    /// <summary>Human readable description, e.g. the device name in Device Manager.</summary>
+    public string? Description { get; set; }
+}
+
+public sealed class PortCleanupInfo
+{
+    public string PortName { get; set; } = "";
+    /// <summary>"removed", "inUse" or "failed".</summary>
+    public string Result { get; set; } = "";
+    public string? Detail { get; set; }
+}
+
+public sealed class SendDataParams
+{
+    public string Id { get; set; } = "";
+    /// <summary>Endpoint name as listed in <see cref="DeviceInfo.Endpoints"/>. Empty = the device's first endpoint.</summary>
+    public string? Endpoint { get; set; }
+    public byte[] Data { get; set; } = [];
 }
 
 public sealed class SubscribeParams

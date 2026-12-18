@@ -26,6 +26,12 @@ public sealed class JunctionOptions
 
     /// <summary>Only the first member's lines drive the primary (otherwise lines are OR-ed).</summary>
     public bool FirstMemberControls { get; init; }
+
+    /// <summary>
+    /// Hub mode: every endpoint is equal. Data, breaks and settings from any endpoint go to all the others,
+    /// and each endpoint sees the combined (OR-ed) control lines of all the others.
+    /// </summary>
+    public bool Mesh { get; init; }
 }
 
 /// <summary>
@@ -78,9 +84,12 @@ public sealed class Junction : IAsyncDisposable
         }
         var ct = _cts.Token;
         _tasks.Add(Task.Run(() => ControlLoopAsync(ct)));
-        _tasks.Add(Task.Run(() => PumpAsync(_primary, _members, fromPrimary: true, ct)));
-        foreach (var m in _members)
-            _tasks.Add(Task.Run(() => PumpAsync(m, [_primary], fromPrimary: false, ct)));
+        foreach (var ep in All)
+        {
+            var source = ep;
+            var targets = TargetsOf(source).ToList();
+            _tasks.Add(Task.Run(() => PumpAsync(source, targets, fromPrimary: source == _primary, ct)));
+        }
 
         Enqueue(RecomputeLinesAsync);
         foreach (var ep in All)
@@ -168,6 +177,20 @@ public sealed class Junction : IAsyncDisposable
     private async Task RecomputeLinesAsync()
     {
         var ct = _cts.Token;
+        if (_options.Mesh)
+        {
+            if (_options.Signals == SignalMode.None) return;
+            foreach (var ep in All)
+            {
+                var mask = ep.ControllableLines & ~SerialLines.Break;
+                if (mask == SerialLines.None) continue;
+                var value = SerialLines.None;
+                foreach (var other in All.Where(o => o != ep))
+                    value |= SignalMap.Apply(_options.Signals, EffectiveLines(other), ep.ControllableLines);
+                await ep.SetLinesAsync(mask, value, ct).ConfigureAwait(false);
+            }
+            return;
+        }
         var primarySource = EffectiveLines(_primary);
         foreach (var m in _members)
         {
@@ -187,7 +210,7 @@ public sealed class Junction : IAsyncDisposable
     }
 
     private IEnumerable<Endpoint> TargetsOf(Endpoint source) =>
-        source == _primary ? _members : [_primary];
+        _options.Mesh ? All.Where(e => e != source) : source == _primary ? _members : [_primary];
 
     private void OnLinesChanged(Endpoint ep)
     {
@@ -234,7 +257,7 @@ public sealed class Junction : IAsyncDisposable
         var s = ep.ObservedSettings;
         if (s is null) return;
         _monitor(Monitoring.MonitorKind.Settings, ep, null, null, s.ToString());
-        bool forward = ep == _primary ? _options.SettingsToMembers : _options.SettingsToPrimary;
+        bool forward = _options.Mesh || (ep == _primary ? _options.SettingsToMembers : _options.SettingsToPrimary);
         if (!forward) return;
         Enqueue(async () =>
         {

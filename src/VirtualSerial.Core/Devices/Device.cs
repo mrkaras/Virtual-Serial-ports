@@ -141,6 +141,26 @@ public sealed class Device
         });
     }
 
+    /// <summary>
+    /// Writes bytes to one endpoint (by name; null = the primary), as if they arrived from the rest of the
+    /// device. Used by the monitor's terminal to talk to an application or a device directly.
+    /// </summary>
+    public async Task SendAsync(string? endpointName, byte[] data, CancellationToken ct = default)
+    {
+        var layout = _layout;
+        if (layout is null || State != DeviceState.Running) throw new InvalidOperationException($"Device '{Config.Name}' is not running");
+        var all = layout.Members.Prepend(layout.Primary).ToList();
+        var target = string.IsNullOrWhiteSpace(endpointName)
+            ? layout.Primary
+            : all.FirstOrDefault(e => e.Name.Equals(endpointName, StringComparison.OrdinalIgnoreCase))
+              ?? throw new ArgumentException($"Device '{Config.Name}' has no endpoint '{endpointName}'. Endpoints: {string.Join(", ", all.Select(e => e.Name))}");
+        if (data.Length == 0) return;
+        var e = new MonitorEvent(DateTime.UtcNow, Config.Id, Config.Name, MonitorKind.Data, "terminal", target.Name, data, null);
+        _log?.Write(e);
+        _monitor.Publish(e);
+        await target.WriteAsync(data, ct).ConfigureAwait(false);
+    }
+
     private void SetState(DeviceState state, string? error)
     {
         State = state;

@@ -18,7 +18,7 @@ public sealed class VirtualPortEndpoint : Endpoint
     private Task? _stateLoop;
     private SerialLines _driven;
 
-    public VirtualPortEndpoint(string portName, VirtualPortManager manager, bool removeOnDispose = true)
+    public VirtualPortEndpoint(string portName, VirtualPortManager manager, bool removeOnDispose = false)
         : base(VirtualPortManager.NormalizePortName(portName))
     {
         _manager = manager;

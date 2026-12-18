@@ -155,6 +155,9 @@ public sealed class ControlClient : IAsyncDisposable
     public Task DeleteDeviceAsync(string id, CancellationToken ct = default) => CallRawAsync(ControlProtocol.Methods.DeleteDevice, new IdParams { Id = id }, ct);
     public Task<DeviceInfo> StartDeviceAsync(string id, CancellationToken ct = default) => CallAsync<DeviceInfo>(ControlProtocol.Methods.StartDevice, new IdParams { Id = id }, ct);
     public Task<DeviceInfo> StopDeviceAsync(string id, CancellationToken ct = default) => CallAsync<DeviceInfo>(ControlProtocol.Methods.StopDevice, new IdParams { Id = id }, ct);
+    public Task<List<PortCleanupInfo>> CleanupPortsAsync(CancellationToken ct = default) => CallAsync<List<PortCleanupInfo>>(ControlProtocol.Methods.CleanupPorts, null, ct);
+    public Task SendDataAsync(string id, string? endpoint, byte[] data, CancellationToken ct = default) =>
+        CallRawAsync(ControlProtocol.Methods.SendData, new SendDataParams { Id = id, Endpoint = endpoint, Data = data }, ct);
     public Task SubscribeAsync(SubscribeParams p, CancellationToken ct = default) => CallRawAsync(ControlProtocol.Methods.Subscribe, p, ct);
     public Task<List<DeviceConfig>> ExportConfigAsync(CancellationToken ct = default) => CallAsync<List<DeviceConfig>>(ControlProtocol.Methods.ExportConfig, null, ct);
     public Task ImportConfigAsync(IEnumerable<DeviceConfig> devices, bool replace, CancellationToken ct = default) =>

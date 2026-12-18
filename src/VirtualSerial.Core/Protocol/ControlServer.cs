@@ -21,18 +21,52 @@ public sealed class ControlServer : IAsyncDisposable
     private readonly List<Task> _sessions = new();
     private Task? _acceptLoop;
 
-    public ControlServer(Engine engine, ILogger? logger = null, string pipeName = ControlProtocol.PipeName)
+    public ControlServer(Engine engine, ILogger? logger = null, string pipeName = ControlProtocol.PipeName,
+        IReadOnlyList<SecurityIdentifier>? allowedUsers = null)
     {
         _engine = engine;
         _log = logger ?? NullLogger.Instance;
         _pipeName = pipeName;
+        _allowedUsers = allowedUsers ?? ResolveAccess(DefaultAccess);
+    }
+
+    private readonly IReadOnlyList<SecurityIdentifier> _allowedUsers;
+
+    /// <summary>Default for <see cref="ResolveAccess"/>: every local user may configure devices.</summary>
+    public const string DefaultAccess = "Users";
+
+    /// <summary>
+    /// Turns an access setting into accounts allowed to use the control pipe (in addition to
+    /// Administrators, SYSTEM and the account running the engine). Comma separated list of:
+    /// "Users" (all local users), "AuthenticatedUsers", "Interactive" (people signed in at this computer),
+    /// "Administrators" (nobody extra), a group or user name (e.g. "MYPC\SerialUsers"), or a SID (S-1-5-...).
+    /// </summary>
+    public static IReadOnlyList<SecurityIdentifier> ResolveAccess(string? spec)
+    {
+        var list = new List<SecurityIdentifier>();
+        foreach (var raw in (spec ?? DefaultAccess).Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            switch (raw.ToLowerInvariant().Replace(" ", ""))
+            {
+                case "users": list.Add(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null)); break;
+                case "authenticatedusers": list.Add(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null)); break;
+                case "interactive": list.Add(new SecurityIdentifier(WellKnownSidType.InteractiveSid, null)); break;
+                case "administrators" or "admins" or "none": break;
+                default:
+                    list.Add(raw.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase)
+                        ? new SecurityIdentifier(raw)
+                        : (SecurityIdentifier)new NTAccount(raw).Translate(typeof(SecurityIdentifier)));
+                    break;
+            }
+        }
+        return list;
     }
 
     public void Start() => _acceptLoop = Task.Run(() => AcceptLoopAsync(_cts.Token));
 
     private PipeSecurity CreateSecurity()
     {
-        // Only administrators, SYSTEM and the account running the engine may control it.
+        // Administrators, SYSTEM, the account running the engine, and the configured users.
         var sec = new PipeSecurity();
         sec.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
             PipeAccessRights.FullControl, AccessControlType.Allow));
@@ -41,6 +75,8 @@ public sealed class ControlServer : IAsyncDisposable
         using var me = WindowsIdentity.GetCurrent();
         if (me.User is not null)
             sec.AddAccessRule(new PipeAccessRule(me.User, PipeAccessRights.FullControl, AccessControlType.Allow));
+        foreach (var sid in _allowedUsers)
+            sec.AddAccessRule(new PipeAccessRule(sid, PipeAccessRights.ReadWrite | PipeAccessRights.Synchronize, AccessControlType.Allow));
         return sec;
     }
 
@@ -245,6 +281,14 @@ public sealed class ControlServer : IAsyncDisposable
                 {
                     var p = Params<ImportParams>(r);
                     await Engine.ImportAsync(p.Devices, p.Replace, ct).ConfigureAwait(false);
+                    return true;
+                }
+                case ControlProtocol.Methods.CleanupPorts:
+                    return await Engine.CleanupPortsAsync().ConfigureAwait(false);
+                case ControlProtocol.Methods.SendData:
+                {
+                    var p = Params<SendDataParams>(r);
+                    await Engine.SendDataAsync(p.Id, p.Endpoint, p.Data, ct).ConfigureAwait(false);
                     return true;
                 }
                 default:

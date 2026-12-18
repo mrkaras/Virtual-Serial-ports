@@ -19,6 +19,7 @@ internal static class Cli
           list                           List devices
           show <device>                  Show one device in detail
           ports                          List COM ports on this computer
+          cleanup                        Remove left-over virtual ports that no device owns
           create <type> [key=value ...]  Create a device and start it
                  [--name <name>] [--stopped]
           edit <device> [key=value ...]  Change settings (restarts the device)
@@ -28,6 +29,8 @@ internal static class Cli
           stop <device>                  Stop a device
           monitor [device ...]           Show live traffic (Ctrl+C to quit)
                  [--hex | --ascii] [--no-data] [--log <file>]
+          send <device> <text>           Send text into a running device (\r \n \xNN escapes)
+                 [--to <endpoint>] [--hex]   --hex: text is hex bytes, e.g. "01 03 00 00"
           export <file>                  Save the device list as JSON
           import <file> [--replace]      Load devices from JSON
           run [--config <file>]          Run the engine in this console instead of the service
@@ -41,6 +44,8 @@ internal static class Cli
           vsp create tcpclient port=COM13 host=192.168.1.50 remotePort=4001
           vsp create splitter source=COM3 sourceBaud=9600 ports=COM20,COM21
           vsp create mapper port=COM30 target=COM3
+          vsp create hub "endpoints=COM10;COM11;COM12;tcpserver 5000"
+          vsp send "Pair COM10 <-> COM11" --to COM10 "hello\r\n"
           vsp monitor "Pair COM10 <-> COM11"
         """;
 
@@ -69,6 +74,8 @@ internal static class Cli
                 case "list": PrintDevices(await client.ListDevicesAsync()); break;
                 case "show": PrintDevice(await FindAsync(client, Arg(args, 0, "device"))); break;
                 case "ports": await PortsAsync(client); break;
+                case "cleanup": await CleanupAsync(client); break;
+                case "send": await SendAsync(client, args); break;
                 case "create": await CreateAsync(client, args); break;
                 case "edit": await EditAsync(client, args); break;
                 case "delete":
@@ -128,12 +135,60 @@ internal static class Cli
     private static async Task PortsAsync(ControlClient c)
     {
         var ports = await c.ListPortsAsync();
-        var devices = (await c.ListDevicesAsync()).ToDictionary(d => d.Config.Id);
         foreach (var p in ports)
         {
-            var owner = p.OwnerDeviceId is { } id && devices.TryGetValue(id, out var d) ? $"  [{d.Config.Name}]" : "";
-            Console.WriteLine($"{p.Name,-8} {p.Kind,-8}{owner}");
+            Console.WriteLine($"{p.Name,-8} {p.Kind,-8} {p.Description}");
         }
+    }
+
+    private static async Task CleanupAsync(ControlClient c)
+    {
+        var results = await c.CleanupPortsAsync();
+        if (results.Count == 0) Console.WriteLine("No left-over virtual ports.");
+        foreach (var r in results)
+            Console.WriteLine(r.Result switch
+            {
+                "removed" => $"{r.PortName,-8} removed",
+                "inUse" => $"{r.PortName,-8} not removed: {r.Detail}. Close the application using it; it is retried automatically.",
+                _ => $"{r.PortName,-8} failed: {r.Detail}",
+            });
+    }
+
+    private static async Task SendAsync(ControlClient c, List<string> args)
+    {
+        var to = TakeOption(args, "--to");
+        bool hex = TakeFlag(args, "--hex");
+        var device = await FindAsync(c, Arg(args, 0, "device"));
+        var text = string.Join(" ", args.Skip(1));
+        if (text.Length == 0) throw new ArgumentException("Nothing to send");
+        var data = hex ? Convert.FromHexString(new string(text.Where(Uri.IsHexDigit).ToArray())) : Unescape(text);
+        await c.SendDataAsync(device.Config.Id, to, data);
+        Console.WriteLine($"Sent {data.Length} byte(s) to {to ?? device.Endpoints.FirstOrDefault()?.Name ?? device.Config.Name}");
+    }
+
+    internal static byte[] Unescape(string s)
+    {
+        var bytes = new List<byte>();
+        for (int i = 0; i < s.Length; i++)
+        {
+            if (s[i] == '\\' && i + 1 < s.Length)
+            {
+                char n = s[++i];
+                switch (n)
+                {
+                    case 'r': bytes.Add(13); continue;
+                    case 'n': bytes.Add(10); continue;
+                    case 't': bytes.Add(9); continue;
+                    case '0': bytes.Add(0); continue;
+                    case '\\': bytes.Add((byte)'\\'); continue;
+                    case 'x' when i + 2 < s.Length && Uri.IsHexDigit(s[i + 1]) && Uri.IsHexDigit(s[i + 2]):
+                        bytes.Add(Convert.ToByte(s.Substring(i + 1, 2), 16)); i += 2; continue;
+                    default: bytes.Add((byte)'\\'); i--; continue;
+                }
+            }
+            bytes.AddRange(System.Text.Encoding.UTF8.GetBytes(s[i].ToString()));
+        }
+        return bytes.ToArray();
     }
 
     private static async Task CreateAsync(ControlClient c, List<string> args)

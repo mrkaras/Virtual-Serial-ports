@@ -72,7 +72,8 @@ public sealed class DeviceConfig
     }
 }
 
-public enum FieldKind { Text, Number, Bool, Choice, PortName, PortList, FilePath }
+/// <summary>EndpointList: multi-line text, one <see cref="EndpointSpec"/> per line.</summary>
+public enum FieldKind { Text, Number, Bool, Choice, PortName, PortList, FilePath, EndpointList }
 
 /// <summary>Describes one setting of a device type, for building forms and validating input.</summary>
 public sealed record FieldDescriptor(
@@ -84,6 +85,11 @@ public sealed record FieldDescriptor(
     string Help = "",
     bool Required = false,
     /// <summary>Only relevant when another field has a given value, e.g. "portMode=existing".</summary>
-    string? VisibleWhen = null);
+    string? VisibleWhen = null,
+    /// <summary>
+    /// For port fields: "virtual" (a new port name is needed), "existing" (pick a port that exists), or null:
+    /// decided by the sibling field "{Key}Mode".
+    /// </summary>
+    string? PortRole = null);
 
 public sealed record DeviceTypeDescriptor(string Id, string DisplayName, string Description, IReadOnlyList<FieldDescriptor> Fields);

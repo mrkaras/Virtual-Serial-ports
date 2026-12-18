@@ -13,7 +13,9 @@ var pipeName = ArgValue(args, "--pipe") ?? ControlProtocol.PipeName;
 // Our own switches are parsed above; do not hand them to the generic host.
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { ContentRootPath = AppContext.BaseDirectory });
 builder.Services.AddWindowsService(o => o.ServiceName = "VirtualSerial");
-builder.Services.AddSingleton(new EngineHostOptions(configPath, pipeName));
+// "VirtualSerial:ControlAccess" in appsettings.json: who besides Administrators may configure devices (see ControlServer.ResolveAccess).
+var access = builder.Configuration["VirtualSerial:ControlAccess"] ?? ControlServer.DefaultAccess;
+builder.Services.AddSingleton(new EngineHostOptions(configPath, pipeName, access));
 builder.Services.AddHostedService<EngineHost>();
 var host = builder.Build();
 host.Run();

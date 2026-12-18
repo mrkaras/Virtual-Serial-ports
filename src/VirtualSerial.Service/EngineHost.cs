@@ -3,7 +3,7 @@ using VirtualSerial.Protocol;
 
 namespace VirtualSerial.Service;
 
-public sealed record EngineHostOptions(string ConfigPath, string PipeName);
+public sealed record EngineHostOptions(string ConfigPath, string PipeName, string ControlAccess);
 
 /// <summary>Runs the engine and its control pipe for the lifetime of the host.</summary>
 public sealed class EngineHost(EngineHostOptions options, ILogger<EngineHost> log, ILoggerFactory loggers) : IHostedService
@@ -25,7 +25,8 @@ public sealed class EngineHost(EngineHostOptions options, ILogger<EngineHost> lo
             if (e.Kind is Monitoring.MonitorKind.Error) log.LogWarning("{Device}: {Source}: {Text}", e.DeviceName, e.Source, e.Text);
             else if (e.Kind is Monitoring.MonitorKind.Info) log.LogInformation("{Device}: {Source}: {Text}", e.DeviceName, e.Source, e.Text);
         };
-        _server = new ControlServer(_engine, loggers.CreateLogger<ControlServer>(), options.PipeName);
+        _server = new ControlServer(_engine, loggers.CreateLogger<ControlServer>(), options.PipeName, ControlServer.ResolveAccess(options.ControlAccess));
+        log.LogInformation("Control pipe access: Administrators, SYSTEM and {Access}", options.ControlAccess);
         _server.Start();
         await _engine.LoadAsync(ct);
         log.LogInformation("VirtualSerial engine running with {Count} device(s). Control pipe: {Pipe}", _engine.Devices.Count, options.PipeName);

@@ -11,6 +11,11 @@ namespace VirtualSerial.Ports;
 /// <summary>A virtual port device node created by this software.</summary>
 public sealed record VirtualPortNode(string PortName, string InstanceId, bool Present);
 
+public enum PortRemoval { Removed, InUse, Failed }
+
+/// <summary>Outcome of removing one virtual port device node.</summary>
+public sealed record PortCleanup(string PortName, string InstanceId, PortRemoval Result, string? Detail);
+
 /// <summary>
 /// Creates and removes the root-enumerated device nodes that back virtual COM ports.
 /// Requires administrator rights and the vsport driver package in the driver store.
@@ -65,7 +70,7 @@ public sealed class VirtualPortManager
         {
             var existing = List().FirstOrDefault(n => n.PortName.Equals(portName, StringComparison.OrdinalIgnoreCase));
             if (existing is { Present: true }) return existing.InstanceId;
-            if (existing is not null) RemoveByInstanceId(existing.InstanceId);
+            if (existing is not null) Remove(existing);
 
             if (!IsAdministrator())
                 throw new UnauthorizedAccessException("Creating virtual ports requires administrator rights (run the VirtualSerial service, or run elevated).");
@@ -82,19 +87,108 @@ public sealed class VirtualPortManager
         lock (s_lock)
         {
             foreach (var n in List().Where(n => n.PortName.Equals(portName, StringComparison.OrdinalIgnoreCase)))
-                RemoveByInstanceId(n.InstanceId);
+                Remove(n);
         }
     }
 
-    /// <summary>Removes all vsport device nodes except the given port names.</summary>
-    public void RemoveAllExcept(IEnumerable<string> keep)
+    /// <summary>
+    /// Removes every vsport device node except the given port names. A port an application still has
+    /// open is left alone (reported as <see cref="PortRemoval.InUse"/>) so it can be retried later.
+    /// </summary>
+    public IReadOnlyList<PortCleanup> RemoveAllExcept(IEnumerable<string> keep)
     {
         var set = new HashSet<string>(keep.Select(NormalizePortName), StringComparer.OrdinalIgnoreCase);
+        var results = new List<PortCleanup>();
         lock (s_lock)
         {
             foreach (var n in List().Where(n => !set.Contains(n.PortName)))
-                RemoveByInstanceId(n.InstanceId);
+                results.Add(Remove(n));
         }
+        if (results.Count > 0) RemoveStaleSerialCommEntries();
+        return results;
+    }
+
+    private PortCleanup Remove(VirtualPortNode node)
+    {
+        var result = new PortCleanup(node.PortName, node.InstanceId, PortRemoval.Failed, "device node not found");
+        Enumerate(0, (set, data) =>
+        {
+            if (!InstanceId(set, ref data).Equals(node.InstanceId, StringComparison.OrdinalIgnoreCase)) return false;
+            var name = ReadPortName(set, ref data) ?? node.PortName;
+            if (node.Present)
+            {
+                // Ask first: if an application has the port open, the removal is vetoed and nothing changes.
+                // DiUninstallDevice on an open port would instead leave a half-removed node until reboot.
+                var veto = new char[400];
+                int cr = CM_Query_And_Remove_SubTreeW(data.DevInst, out _, veto, veto.Length, CM_REMOVE_NO_RESTART);
+                if (cr == CR_REMOVE_VETOED)
+                {
+                    var who = new string(veto).TrimEnd('\0');
+                    result = result with { Result = PortRemoval.InUse, Detail = who.Length > 0 ? $"in use ({who})" : "in use by an application" };
+                    return true;
+                }
+            }
+            if (!DiUninstallDevice(IntPtr.Zero, set, ref data, 0, out var needReboot))
+            {
+                result = result with { Detail = Win32.LastError("removing the device").Message };
+                return true;
+            }
+            ReleaseComNumber(name);
+            result = needReboot
+                ? result with { Result = PortRemoval.InUse, Detail = "Windows needs a restart to finish removing it" }
+                : result with { Result = PortRemoval.Removed, Detail = null };
+            return true;
+        });
+        return result;
+    }
+
+    /// <summary>
+    /// Drops SERIALCOMM entries left behind by device nodes that no longer exist (for example after the
+    /// driver host was terminated). Only entries named after a device object (\Device\0000001a style,
+    /// which is what vsport writes) whose device is gone are touched.
+    /// </summary>
+    public static int RemoveStaleSerialCommEntries()
+    {
+        int removed = 0;
+        try
+        {
+            var live = PresentDeviceObjectNames();
+            if (live.Count == 0) return 0;
+            using var key = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DEVICEMAP\SERIALCOMM", writable: true);
+            if (key is null) return 0;
+            foreach (var value in key.GetValueNames())
+            {
+                if (!System.Text.RegularExpressions.Regex.IsMatch(value, @"^\\Device\\[0-9A-Fa-f]{8}$")) continue;
+                if (live.Contains(value)) continue;
+                key.DeleteValue(value, throwOnMissingValue: false);
+                removed++;
+            }
+        }
+        catch { /* needs admin; best effort */ }
+        return removed;
+    }
+
+    private static HashSet<string> PresentDeviceObjectNames()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        IntPtr set = SetupDiGetClassDevsAllW(IntPtr.Zero, null, IntPtr.Zero, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+        if (set == INVALID_HANDLE_VALUE) return names;
+        try
+        {
+            var buf = new byte[512];
+            for (uint i = 0; ; i++)
+            {
+                var data = SP_DEVINFO_DATA.Create();
+                if (!SetupDiEnumDeviceInfo(set, i, ref data)) break;
+                if (SetupDiGetDeviceRegistryPropertyW(set, ref data, SPDRP_PHYSICAL_DEVICE_OBJECT_NAME, out _, buf, (uint)buf.Length, out var req))
+                    names.Add(System.Text.Encoding.Unicode.GetString(buf, 0, (int)Math.Min(req, (uint)buf.Length)).TrimEnd('\0'));
+            }
+        }
+        finally
+        {
+            SetupDiDestroyDeviceInfoList(set);
+        }
+        return names;
     }
 
     /// <summary>Waits until the control interface of a device is available and returns its path.</summary>
@@ -188,19 +282,6 @@ public sealed class VirtualPortManager
         {
             SetupDiDestroyDeviceInfoList(set);
         }
-    }
-
-    private void RemoveByInstanceId(string instanceId)
-    {
-        Enumerate(0, (set, data) =>
-        {
-            if (!InstanceId(set, ref data).Equals(instanceId, StringComparison.OrdinalIgnoreCase)) return false;
-            var name = ReadPortName(set, ref data);
-            if (!DiUninstallDevice(IntPtr.Zero, set, ref data, 0, out _))
-                throw Win32.LastError($"Removing {instanceId}");
-            if (name is not null) ReleaseComNumber(name);
-            return true;
-        });
     }
 
     private static void Enumerate(uint flags, Func<IntPtr, SP_DEVINFO_DATA, bool> visit)

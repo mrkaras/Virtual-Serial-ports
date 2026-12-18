@@ -88,6 +88,20 @@ internal static class SetupApi
     [DllImport("advapi32.dll")]
     public static extern int RegCloseKey(IntPtr key);
 
+    public const uint DIGCF_ALLCLASSES = 0x4;
+    public const uint SPDRP_PHYSICAL_DEVICE_OBJECT_NAME = 0xE;
+    public const uint CM_REMOVE_NO_RESTART = 0x2;
+    public const int CR_SUCCESS = 0;
+    public const int CR_REMOVE_VETOED = 0x17;
+
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "SetupDiGetClassDevsW")]
+    public static extern IntPtr SetupDiGetClassDevsAllW(IntPtr classGuid, string? enumerator, IntPtr hwnd, uint flags);
+
+    /// <summary>Asks the device's drivers and open handles whether it may be removed; removes it if nobody vetoes.</summary>
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    public static extern int CM_Query_And_Remove_SubTreeW(uint devInst, out int vetoType,
+        [Out] char[]? vetoName, int vetoNameLength, uint flags);
+
     // ---- COM name arbiter (msports.dll) ----
     [DllImport("msports.dll")]
     public static extern int ComDBOpen(out IntPtr db);
