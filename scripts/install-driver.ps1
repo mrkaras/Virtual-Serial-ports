@@ -17,11 +17,16 @@
     (Secure Boot must be off for test signing.)
 
 .PARAMETER DriverPath
-    Folder containing vsport.inf / vsport.dll / vsport.cat.
+    Folder containing vsport.inf / vsport.dll / vsport.cat. If there is no package there,
+    the script downloads it from the latest successful CI run with the GitHub CLI (gh).
+
+.PARAMETER NoDownload
+    Fail instead of downloading the package from CI.
 #>
 [CmdletBinding()]
 param(
-    [string]$DriverPath = (Join-Path $PSScriptRoot '..\build\driver\x64\Release\vsport')
+    [string]$DriverPath = (Join-Path $PSScriptRoot '..\build\driver\x64\Release\vsport'),
+    [switch]$NoDownload
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,7 +39,25 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 if (-not (Test-Path (Join-Path $DriverPath 'vsport.inf'))) {
     $alt = Get-ChildItem -Path (Join-Path $PSScriptRoot '..') -Recurse -Filter vsport.inf -ErrorAction SilentlyContinue |
         Where-Object { $_.FullName -notmatch '\\obj\\' } | Select-Object -First 1
-    if ($alt) { $DriverPath = $alt.DirectoryName } else { throw "vsport.inf not found in $DriverPath. Build the driver or download the 'vsport-driver-x64' CI artifact." }
+    if ($alt) { $DriverPath = $alt.DirectoryName }
+}
+if (-not (Test-Path (Join-Path $DriverPath 'vsport.inf'))) {
+    # No local build (it needs the Windows Driver Kit): take the package from the latest green CI run.
+    if ($NoDownload -or -not (Get-Command gh -ErrorAction SilentlyContinue)) {
+        throw "vsport.inf not found in $DriverPath. Build the driver, or download the 'vsport-driver-x64' artifact from the latest CI run and pass its folder with -DriverPath."
+    }
+    $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+    Push-Location $repoRoot
+    try {
+        $runId = & gh run list --workflow build.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+        if ($LASTEXITCODE -ne 0 -or -not $runId) { throw 'Could not find a successful CI run (is gh signed in? run: gh auth status).' }
+        $DriverPath = Join-Path $repoRoot 'build\driver\x64\Release\vsport'
+        if (Test-Path $DriverPath) { Remove-Item $DriverPath -Recurse -Force }
+        Write-Host "Downloading driver package from CI run $runId..."
+        & gh run download $runId --name vsport-driver-x64 --dir $DriverPath | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'gh run download failed.' }
+    } finally { Pop-Location }
+    if (-not (Test-Path (Join-Path $DriverPath 'vsport.inf'))) { throw "The CI artifact did not contain vsport.inf ($DriverPath)." }
 }
 $DriverPath = (Resolve-Path $DriverPath).Path
 Write-Host "Driver package: $DriverPath"
