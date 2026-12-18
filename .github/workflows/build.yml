@@ -1,4 +1,4 @@
-name: build
+﻿name: build
 
 on:
   push:
@@ -33,7 +33,6 @@ jobs:
 
   dotnet:
     runs-on: windows-2022
-    if: ${{ hashFiles('VirtualSerial.sln') != '' }}
     steps:
       - uses: actions/checkout@v4
 
