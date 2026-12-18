@@ -33,8 +33,11 @@ jobs:
           $out = "build/driver/x64/Release"
           Get-ChildItem -Recurse $out | Select-Object FullName, Length | Format-Table -AutoSize
           New-Item -ItemType Directory -Force artifacts/driver | Out-Null
-          $pkg = Get-ChildItem -Recurse $out -Filter vsport.inf | Select-Object -First 1
+          # The package folder is the one msbuild put the catalog in.
+          $pkg = Get-ChildItem -Recurse $out -Filter vsport.cat | Select-Object -First 1
+          if (-not $pkg) { throw 'vsport.cat was not produced' }
           Copy-Item (Join-Path $pkg.DirectoryName '*') artifacts/driver -Recurse -Force
+          Get-ChildItem artifacts/driver | Select-Object Name, Length | Format-Table -AutoSize
 
       - uses: actions/upload-artifact@v4
         with:

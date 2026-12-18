@@ -60,6 +60,11 @@ if (-not (Test-Path (Join-Path $DriverPath 'vsport.inf'))) {
     if (-not (Test-Path (Join-Path $DriverPath 'vsport.inf'))) { throw "The CI artifact did not contain vsport.inf ($DriverPath)." }
 }
 $DriverPath = (Resolve-Path $DriverPath).Path
+# The build output holds the raw files and, in a subfolder, the package with the catalog: prefer that one.
+if (-not (Test-Path (Join-Path $DriverPath 'vsport.cat'))) {
+    $pkg = Get-ChildItem -Path $DriverPath -Recurse -Filter vsport.cat -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($pkg -and (Test-Path (Join-Path $pkg.DirectoryName 'vsport.inf'))) { $DriverPath = $pkg.DirectoryName }
+}
 Write-Host "Driver package: $DriverPath"
 
 $inf = Join-Path $DriverPath 'vsport.inf'
