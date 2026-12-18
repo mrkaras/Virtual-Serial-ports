@@ -68,6 +68,8 @@ as a service, which is handy for debugging.
 
 ## Building
 
+Releases (the MSI) are built by GitHub Actions; see [docs/RELEASING.md](docs/RELEASING.md).
+
 Requirements: .NET SDK 10 or later. The driver needs Visual Studio 2022 with the
 Windows Driver Kit; the GitHub Actions workflow builds it on `windows-2022`, so you can take
 the driver from the `vsport-driver-x64` artifact instead.
@@ -86,26 +88,45 @@ msbuild driver\vsport\vsport.vcxproj /p:Configuration=Release /p:Platform=x64
 
 ## Installing
 
-From an elevated PowerShell, with the driver package in `build\driver\x64\Release` (or
-pass `-DriverPath` to the folder from the CI artifact):
+Download `VirtualSerial-<version>-x64.msi` from the
+[latest release](https://github.com/mrkaras/Virtual-Serial-ports/releases/latest) and run it.
+It needs administrator rights once, to install; after that the app and `vsp` work without
+elevation (see [Using it without administrator rights](#using-it-without-administrator-rights)).
+
+The installer:
+
+- installs the service, the app and `vsp` to `C:\Program Files\VirtualSerial`. It is self-contained, so no .NET install is needed;
+- registers and starts the `VirtualSerial` service;
+- adds `vsp` to the PATH and puts **VirtualSerial** in the Start menu;
+- installs the virtual COM port driver. This is the **Virtual COM port driver** feature, which you can untick if you only need TCP/UDP/pipe/bridge devices between existing ports.
+
+Upgrades install over the top and keep your devices and `appsettings.json`. Uninstall from
+**Settings > Apps**; this also removes the virtual ports and the driver.
+
+If you installed with `scripts\install.ps1` before, remove that first. Run `.\scripts\uninstall.ps1 -KeepConfig` elevated; it keeps your devices. The MSI can then take over.
+
+Silent install: `msiexec /i VirtualSerial-1.0.0-x64.msi /qn`. Add `ADDLOCAL=CoreFeature` to leave out the driver.
+
+The driver is signed on your computer with a local self-signed certificate. See
+[docs/DRIVER.md](docs/DRIVER.md) for what that means, test signing, and troubleshooting.
+
+Devices are stored in `%ProgramData%\VirtualSerial\devices.json`. The service and clients talk
+over the named pipe `VirtualSerial.Control` (JSON lines).
+
+Bridges, TCP and UDP between existing COM ports work without the driver. Anything that
+creates a virtual port needs the driver installed.
+
+### Installing from source
+
+From an elevated PowerShell in a clone of this repository:
 
 ```powershell
 .\scripts\install.ps1
 ```
 
-This publishes the apps, installs the driver, copies everything to
-`C:\Program Files\VirtualSerial`, registers and starts the `VirtualSerial` service, adds `vsp`
-to the PATH and adds a Start menu shortcut for the GUI. `scripts\uninstall.ps1` removes it all.
-
-The driver is signed with a local self-signed certificate. See [docs/DRIVER.md](docs/DRIVER.md)
-for what that means, test signing, and troubleshooting.
-
-Devices are stored in `%ProgramData%\VirtualSerial\devices.json`. The service and clients talk
-over the named pipe `VirtualSerial.Control` (JSON lines), open to Administrators, SYSTEM and the
-installing user.
-
-Bridges, TCP and UDP between existing COM ports work without the driver. Anything that
-creates a virtual port needs the driver installed.
+This publishes the apps, installs the driver (downloading it from CI if you have no local
+build), and sets things up the same way as the MSI. `scripts\uninstall.ps1` removes it.
+To build the MSI yourself, see [installer/README.md](installer/README.md).
 
 ### Hub endpoints
 

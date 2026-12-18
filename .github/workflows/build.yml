@@ -1,12 +1,35 @@
-﻿name: build
+name: build
 
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
 
+# Pushing a tag such as v1.2.3 builds everything, attaches the MSI (and a zip) to a GitHub release
+# and records build provenance attestations for them. Everything is built here, on GitHub's runners,
+# from the tagged commit: see docs/RELEASING.md (also for code signing).
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            v="${GITHUB_REF_NAME#v}"
+          else
+            base=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
+            v="${base}-ci.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Version: $v"
+
   driver:
     runs-on: windows-2022
     steps:
@@ -31,7 +54,6 @@ jobs:
         shell: pwsh
         run: |
           $out = "build/driver/x64/Release"
-          Get-ChildItem -Recurse $out | Select-Object FullName, Length | Format-Table -AutoSize
           New-Item -ItemType Directory -Force artifacts/driver | Out-Null
           # The package folder is the one msbuild put the catalog in.
           $pkg = Get-ChildItem -Recurse $out -Filter vsport.cat | Select-Object -First 1
@@ -45,7 +67,10 @@ jobs:
           path: artifacts/driver
 
   dotnet:
+    needs: version
     runs-on: windows-2022
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -54,19 +79,111 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Build
-        run: dotnet build VirtualSerial.sln -c Release
+        run: dotnet build VirtualSerial.sln -c Release -p:Version=${{ env.VERSION }}
 
       - name: Test
         run: dotnet test VirtualSerial.sln -c Release --no-build --logger "console;verbosity=normal"
 
-      - name: Publish
+      - name: Publish (self-contained, no .NET install needed)
         shell: pwsh
         run: |
-          dotnet publish src/VirtualSerial.Service -c Release -r win-x64 --self-contained false -o artifacts/app
-          dotnet publish src/VirtualSerial.Cli -c Release -r win-x64 --self-contained false -o artifacts/app
-          dotnet publish src/VirtualSerial.Gui -c Release -r win-x64 --self-contained false -o artifacts/app
+          foreach ($p in 'VirtualSerial.Service', 'VirtualSerial.Cli', 'VirtualSerial.Gui') {
+            dotnet publish src/$p -c Release -r win-x64 --self-contained true -p:DebugType=none -p:Version=$env:VERSION -o artifacts/app
+            if ($LASTEXITCODE -ne 0) { throw "publish $p failed" }
+          }
 
       - uses: actions/upload-artifact@v4
         with:
           name: virtualserial-app-x64
           path: artifacts/app
+
+  installer:
+    needs: [ version, driver, dotnet ]
+    runs-on: windows-2022
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: virtualserial-app-x64
+          path: artifacts/app
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vsport-driver-x64
+          path: artifacts/driver
+
+      # WiX v5 is the last release without the Open Source Maintenance Fee: keep it pinned.
+      - name: Install WiX Toolset 5.0.2
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
+          wix --version
+
+      - name: Build MSI
+        shell: pwsh
+        run: |
+          dotnet run --project installer/VirtualSerial.Installer -c Release -- --app artifacts/app --driver artifacts/driver --version $env:VERSION --out artifacts/installer
+          if ($LASTEXITCODE -ne 0) { throw 'MSI build failed' }
+          Remove-Item artifacts/installer/*.wxs, artifacts/installer/License.rtf -ErrorAction SilentlyContinue
+          Get-ChildItem artifacts/installer | Select-Object Name, Length | Format-Table -AutoSize
+
+      # Code signing goes here once a certificate service is set up (docs/RELEASING.md).
+
+      - name: Portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts/zip/VirtualSerial/driver, artifacts/zip/VirtualSerial/scripts | Out-Null
+          Copy-Item artifacts/app/* artifacts/zip/VirtualSerial -Recurse
+          Copy-Item artifacts/driver/* artifacts/zip/VirtualSerial/driver
+          Copy-Item scripts/*.ps1 artifacts/zip/VirtualSerial/scripts
+          Compress-Archive artifacts/zip/VirtualSerial "artifacts/installer/VirtualSerial-$env:VERSION-x64.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: virtualserial-installer-x64
+          path: artifacts/installer
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ version, installer ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: virtualserial-installer-x64
+          path: dist
+
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      # Signed statement that these files were built by this workflow from this commit
+      # (verify with: gh attestation verify <file> --repo ${{ github.repository }}).
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/*'
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          args=(--title "VirtualSerial ${VERSION}" --verify-tag)
+          if [[ -f "$notes" ]]; then args+=(--notes-file "$notes"); else args+=(--generate-notes); fi
+          if [[ "$VERSION" == *-* ]]; then args+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* "${args[@]}"
