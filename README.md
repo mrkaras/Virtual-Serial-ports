@@ -88,14 +88,16 @@ msbuild driver\vsport\vsport.vcxproj /p:Configuration=Release /p:Platform=x64
 
 ## Installing
 
-Download `VirtualSerial-<version>-x64.msi` from the
+First install the **.NET 10 Desktop Runtime (x64)** from
+[Microsoft](https://dotnet.microsoft.com/download/dotnet/10.0). It is a separate download, and the installer stops with a link if it is missing.
+Then download `VirtualSerial-<version>-x64.msi` from the
 [latest release](https://github.com/mrkaras/Virtual-Serial-ports/releases/latest) and run it.
 It needs administrator rights once, to install; after that the app and `vsp` work without
 elevation (see [Using it without administrator rights](#using-it-without-administrator-rights)).
 
 The installer:
 
-- installs the service, the app and `vsp` to `C:\Program Files\VirtualSerial`. It is self-contained, so no .NET install is needed;
+- installs the service, the app and `vsp` to `C:\Program Files\VirtualSerial`.;
 - registers and starts the `VirtualSerial` service;
 - adds `vsp` to the PATH and puts **VirtualSerial** in the Start menu;
 - installs the virtual COM port driver. This is the **Virtual COM port driver** feature, which you can untick if you only need TCP/UDP/pipe/bridge devices between existing ports.

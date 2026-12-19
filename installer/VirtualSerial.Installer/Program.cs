@@ -56,6 +56,7 @@ static class Program
             throw new Exception($"wix.exe {wix} found; this installer is pinned to WiX {WixVersion} (dotnet tool install -g wix --version {WixVersion}).");
         WixExtension.UI.PreferredVersion = WixVersion;
         WixExtension.Util.PreferredVersion = WixVersion;
+        WixExtension.NetFx.PreferredVersion = WixVersion;
 
         var core = new Feature("VirtualSerial", "The VirtualSerial service, the VirtualSerial app and the vsp command line tool.", true, false)
         {
@@ -150,12 +151,39 @@ static class Program
         project.ControlPanelInfo.HelpLink = "https://github.com/mrkaras/Virtual-Serial-ports/issues";
         project.ControlPanelInfo.Comments = "Virtual serial ports, port sharing, TCP/UDP/pipe redirection and monitoring.";
 
+        RequireDesktopRuntime(project);
+
         project.PreserveTempFiles = Environment.GetEnvironmentVariable("VSP_KEEP_WXS") == "1";
 
         Directory.CreateDirectory(outDir);
         string msi = project.BuildMsi();
         if (msi == null || !System.IO.File.Exists(msi)) throw new Exception("The MSI was not built (see the WiX output above).");
         Console.WriteLine("Built " + msi);
+    }
+
+    // The apps are framework-dependent: the .NET 10 Desktop Runtime (x64) is installed separately, from Microsoft.
+    // It also contains the base .NET runtime the service and vsp use. The check follows the apps' own
+    // roll-forward rule (any 10.x at or above 10.0.0), so a patched or newer 10.x runtime is fine.
+    const string DotNetDownload = "https://dotnet.microsoft.com/download/dotnet/10.0";
+
+    static void RequireDesktopRuntime(Project project)
+    {
+        project.Include(WixExtension.NetFx);
+        project.WixSourceGenerated += doc =>
+        {
+            var netfx = System.Xml.Linq.XNamespace.Get(WixExtension.NetFx.XmlNamespace);
+            var package = doc.Root!.Elements().First(e => e.Name.LocalName == "Package");
+            package.Add(new System.Xml.Linq.XElement(netfx + "DotNetCompatibilityCheck",
+                new System.Xml.Linq.XAttribute("Property", "DOTNET_DESKTOP_10"),
+                new System.Xml.Linq.XAttribute("RuntimeType", "desktop"),
+                new System.Xml.Linq.XAttribute("Platform", "x64"),
+                new System.Xml.Linq.XAttribute("Version", "10.0.0"),
+                new System.Xml.Linq.XAttribute("RollForward", "minor")));
+        };
+        // The check sets the property to 0 when a compatible runtime is present.
+        project.LaunchConditions.Add(new LaunchCondition("Installed OR DOTNET_DESKTOP_10 = \"0\"",
+            "VirtualSerial needs the .NET 10 Desktop Runtime (x64), which is not installed. " +
+            "Download it from Microsoft: " + DotNetDownload + " (choose \".NET Desktop Runtime\", x64), install it, then run this setup again."));
     }
 
     const string PowerShell = @"[System64Folder]WindowsPowerShell\v1.0\powershell.exe";

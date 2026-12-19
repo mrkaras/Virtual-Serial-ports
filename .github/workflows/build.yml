@@ -84,11 +84,11 @@ jobs:
       - name: Test
         run: dotnet test VirtualSerial.sln -c Release --no-build --logger "console;verbosity=normal"
 
-      - name: Publish (self-contained, no .NET install needed)
+      - name: Publish (framework-dependent: needs the .NET 10 Desktop Runtime)
         shell: pwsh
         run: |
           foreach ($p in 'VirtualSerial.Service', 'VirtualSerial.Cli', 'VirtualSerial.Gui') {
-            dotnet publish src/$p -c Release -r win-x64 --self-contained true -p:DebugType=none -p:Version=$env:VERSION -o artifacts/app
+            dotnet publish src/$p -c Release -r win-x64 --self-contained false -p:DebugType=none -p:Version=$env:VERSION -o artifacts/app
             if ($LASTEXITCODE -ne 0) { throw "publish $p failed" }
           }
 
@@ -124,7 +124,7 @@ jobs:
         shell: pwsh
         run: |
           dotnet tool install --global wix --version 5.0.2
-          wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2 WixToolset.Netfx.wixext/5.0.2
           wix --version
 
       - name: Build MSI
