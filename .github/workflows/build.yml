@@ -84,7 +84,7 @@ jobs:
       - name: Test
         run: dotnet test VirtualSerial.sln -c Release --no-build --logger "console;verbosity=normal"
 
-      - name: Publish (framework-dependent: needs the .NET 10 Desktop Runtime)
+      - name: Publish (framework-dependent, needs the .NET 10 Desktop Runtime)
         shell: pwsh
         run: |
           foreach ($p in 'VirtualSerial.Service', 'VirtualSerial.Cli', 'VirtualSerial.Gui') {
